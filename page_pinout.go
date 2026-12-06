@@ -51,12 +51,12 @@ func pinoutPage() ui.View {
 	if spec.Layout == pindata.LayoutQFN {
 		allPins := spec.Pins
 		pinDiagram = ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-			return layoutChipDiagram(gtx, allPins)
+			return layoutChipDiagram(gtx, th, allPins)
 		})
 	} else {
 		// Any two-header dev board: see board_render.go.
 		pinDiagram = ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-			return layoutHeaderDiagram(gtx, spec)
+			return layoutHeaderDiagram(gtx, th, spec)
 		})
 	}
 
@@ -529,7 +529,7 @@ func categoryToColor(cat string) color.NRGBA {
 func pinHoverDetail() ui.View {
 	return ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		hp := currentHoverPin
-		matTh := material.NewTheme()
+		matTh := materialTheme(th)
 		fg := th.Palette.OnBackground
 
 		// Always render exactly 3 lines to avoid layout jumps.
@@ -648,7 +648,7 @@ func legendView() ui.View {
 // layoutChipDiagram renders a QFN-style package with interactive,
 // colored pin rectangles on all 4 sides of a central body.
 // Each pin shows its GPIO number and changes color based on selection state.
-func layoutChipDiagram(gtx layout.Context, pins []pindata.Pin) layout.Dimensions {
+func layoutChipDiagram(gtx layout.Context, th *theme.Theme, pins []pindata.Pin) layout.Dimensions {
 	spec := currentSpec()
 	n := len(pins)
 
@@ -669,7 +669,7 @@ func layoutChipDiagram(gtx layout.Context, pins []pindata.Pin) layout.Dimensions
 	totalW := pinLen + bodyW + pinLen
 	totalH := pinLen + bodyH + pinLen
 
-	matTh := material.NewTheme()
+	matTh := materialTheme(th)
 	borderColor := color.NRGBA{R: 25, G: 25, B: 25, A: 255}
 	bodyColor := color.NRGBA{R: 45, G: 45, B: 45, A: 255}
 

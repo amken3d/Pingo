@@ -33,6 +33,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/amken3d/Pingo/pindata"
+	"github.com/amken3d/immygo/theme"
 )
 
 const (
@@ -55,9 +56,28 @@ var (
 	silkWhite = color.NRGBA{R: 0xF2, G: 0xF2, B: 0xF2, A: 0xFF}
 )
 
+// materialTheme returns a Gio material.Theme that shares ImmyGo's text
+// shaper, for code that draws Gio material labels inside a ViewFunc.
+//
+// Why not material.NewTheme()? In Gio v0.10 it comes with an empty
+// text.Shaper: no bundled fonts, only system fonts found at runtime.
+// Where none resolve, every label is silently blank — and a new shaper
+// per frame also rescans the system fonts every frame. ImmyGo's theme
+// already holds a shaper loaded with the Go fonts, so reuse that one.
+func materialTheme(th *theme.Theme) *material.Theme {
+	if sharedMaterial == nil {
+		sharedMaterial = material.NewTheme()
+	}
+	sharedMaterial.Shaper = th.Shaper
+	return sharedMaterial
+}
+
+// sharedMaterial is reused across frames (only touched on the UI goroutine).
+var sharedMaterial *material.Theme
+
 // layoutHeaderDiagram draws a two-header dev board with interactive pin
 // labels on both sides and, below it, any extra solder pads.
-func layoutHeaderDiagram(gtx layout.Context, spec pindata.BoardSpec) layout.Dimensions {
+func layoutHeaderDiagram(gtx layout.Context, th *theme.Theme, spec pindata.BoardSpec) layout.Dimensions {
 	leftPins, rightPins, extraPins := spec.HeaderSides()
 
 	// One scale for everything: px per millimetre.
@@ -80,7 +100,7 @@ func layoutHeaderDiagram(gtx layout.Context, spec pindata.BoardSpec) layout.Dime
 	if img := boardImage(spec.Board); img != nil {
 		drawImageInRect(gtx.Ops, img, board)
 	} else {
-		drawDevBoard(gtx, spec, board, mm)
+		drawDevBoard(gtx, th, spec, board, mm)
 		for i := range leftPins {
 			drawPad(gtx.Ops, image.Pt(board.Min.X+padInset, pinY(i)), px(0.85), i == 0)
 		}
@@ -89,7 +109,7 @@ func layoutHeaderDiagram(gtx layout.Context, spec pindata.BoardSpec) layout.Dime
 		}
 	}
 
-	matTh := material.NewTheme()
+	matTh := materialTheme(th)
 
 	// ── Header labels ───────────────────────────────────────────────
 	for i, p := range leftPins {
@@ -231,7 +251,7 @@ func drawImageInRect(ops *op.Ops, img image.Image, r image.Rectangle) {
 
 // drawDevBoard draws a stylised PCB: solder mask, the module or chip,
 // and the USB connector, positioned from the board's real dimensions.
-func drawDevBoard(gtx layout.Context, spec pindata.BoardSpec, r image.Rectangle, mm float64) {
+func drawDevBoard(gtx layout.Context, th *theme.Theme, spec pindata.BoardSpec, r image.Rectangle, mm float64) {
 	ops := gtx.Ops
 	px := func(v float64) int { return int(v * mm) }
 	pcb, ok := pcbColors[spec.Family]
@@ -241,7 +261,7 @@ func drawDevBoard(gtx layout.Context, spec pindata.BoardSpec, r image.Rectangle,
 	paint.FillShape(ops, pcb, clip.UniformRRect(r, px(1.2)).Op(ops))
 
 	cx := r.Min.X + r.Dx()/2
-	matTh := material.NewTheme()
+	matTh := materialTheme(th)
 	// Text stays between the two pad columns and their pin numbers.
 	inset := px(6)
 	if spec.Layout == pindata.LayoutRows { // no pin numbers printed on the board

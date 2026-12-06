@@ -175,7 +175,7 @@ func pinNameEditor(gpio int) ui.View {
 		ed := &pinNameEditors[gpio]
 
 		// Render the editor.
-		matTh := material.NewTheme()
+		matTh := materialTheme(th)
 		style := material.Editor(matTh, ed, "Custom name...")
 		style.Color = th.Palette.OnBackground
 		style.HintColor = color.NRGBA{R: 160, G: 160, B: 160, A: 255}
