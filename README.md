@@ -138,7 +138,7 @@ Building Pingo surfaced several practical insights for working with ImmyGo and G
 
 ### Prerequisites
 
-**Go 1.24+** is required. Gio also needs platform libraries for window management, input, and GPU drawing.
+**Go 1.26+** is required (ImmyGo v0.1.7 needs it). Gio also needs platform libraries for window management, input, and GPU drawing.
 
 #### Debian / Ubuntu
 

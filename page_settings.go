@@ -17,6 +17,12 @@ import (
 	"github.com/amken3d/immygo/ui"
 )
 
+// settingsFieldWidth is the width of the text fields on this page.
+// Since ImmyGo v0.1.7, text fields default to a fixed 200dp
+// (widget.DefaultTextFieldWidth) instead of growing to fit their
+// placeholder, so we size them explicitly with Style(...).Width().
+const settingsFieldWidth = 420
+
 // Persistent settings widgets — must live at package level.
 var (
 	providerDropdown = ui.Dropdown("auto", "ollama", "anthropic", "yzma", "simulation").
@@ -87,22 +93,22 @@ func settingsPage() ui.View {
 
 		// Model
 		ui.Text("Model").Title(),
-		ui.Text("Model name for Ollama or Anthropic (e.g. qwen2.5-coder, claude-sonnet-4-20250514).").Caption(),
-		modelInput,
+		ui.Text("Model name for Ollama or Anthropic (e.g. qwen2.5-coder, claude-sonnet-5-5).").Caption(),
+		ui.Style(modelInput).Width(settingsFieldWidth),
 
 		ui.Divider(),
 
 		// Ollama Host
 		ui.Text("Ollama Host").Title(),
 		ui.Text("API base URL for Ollama server.").Caption(),
-		ollamaHostInput,
+		ui.Style(ollamaHostInput).Width(settingsFieldWidth),
 
 		ui.Divider(),
 
 		// API Key
 		ui.Text("Anthropic API Key").Title(),
 		ui.Text(keyCaption).Caption(),
-		apiKeyInput,
+		ui.Style(apiKeyInput).Width(settingsFieldWidth),
 
 		ui.Divider(),
 
@@ -116,7 +122,7 @@ func settingsPage() ui.View {
 		// Max Tokens
 		ui.Text("Max Tokens").Title(),
 		ui.Text("Maximum tokens per AI response.").Caption(),
-		maxTokensInput,
+		ui.Style(maxTokensInput).Width(settingsFieldWidth),
 
 		ui.Divider(),
 

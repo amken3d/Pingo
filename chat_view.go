@@ -10,6 +10,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -86,6 +87,18 @@ func selectableChatView() ui.View {
 
 				n := len(msgs)
 				ensureChatEditors(n)
+
+				// ImmyGo ≥ v0.1.7 redraws on demand: frames are drawn only
+				// for input, State changes, ui.Post or an invalidate. The AI
+				// reply is appended to chatPanel.Messages on a background
+				// goroutine, which triggers none of those. The stock
+				// ChatPanel.Layout polls while a reply is pending; since we
+				// replaced it, do the same here — keep asking Gio for a frame
+				// every 100ms until the newest message is no longer the
+				// user's (i.e. the reply or an error has arrived).
+				if n > 0 && msgs[n-1].Role == ai.RoleUser {
+					gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(100 * time.Millisecond)})
+				}
 
 				return chatScrollList.Layout(gtx, n, func(gtx layout.Context, index int) layout.Dimensions {
 					// Newest messages at top.

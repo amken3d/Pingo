@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/amken3d/Pingo/pindata"
+	"github.com/amken3d/immygo/ui"
 	"github.com/ncruces/zenity"
 )
 
@@ -41,7 +42,11 @@ func saveExport(defaultName, filterName, filterPattern, content string) {
 			exportStatus.Set("Error: " + err.Error())
 			return
 		}
-		lastExportDir = filepath.Dir(path)
+		// lastExportDir is a plain variable read on the UI goroutine.
+		// Since ImmyGo v0.1.7, hand such writes back with ui.Post so
+		// they happen on the UI goroutine (no data race) and redraw.
+		dir := filepath.Dir(path)
+		ui.Post(func() { lastExportDir = dir })
 		exportStatus.Set(fmt.Sprintf("Exported to %s", path))
 	}()
 }

@@ -168,15 +168,15 @@ func pinoutPage() ui.View {
 	quickActions := ui.VStack(
 		ui.HStack(
 			ui.Button("I2C pins?").OnClick(func() {
-				go askAI("What are the best GPIO pins to use for I2C on this board? " + selectionContext)
+				askAI("What are the best GPIO pins to use for I2C on this board? " + selectionContext)
 			}),
 			ui.Button("SPI setup?").OnClick(func() {
-				go askAI("Recommend a good SPI pin configuration. " + selectionContext)
+				askAI("Recommend a good SPI pin configuration. " + selectionContext)
 			}),
 		).Spacing(4),
 		ui.HStack(
 			ui.Button("Check pins").OnClick(func() {
-				go askAI("Review my pin selections for conflicts or issues: " + selectionContext)
+				askAI("Review my pin selections for conflicts or issues: " + selectionContext)
 			}),
 			ui.Button("Apply AI").OnClick(func() {
 				result := applySuggestions()
