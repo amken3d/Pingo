@@ -25,9 +25,7 @@ import (
 
 	"github.com/amken3d/Pingo/pindata"
 	"github.com/amken3d/immygo/ai"
-	"github.com/amken3d/immygo/theme"
 	"github.com/amken3d/immygo/ui"
-	"github.com/amken3d/immygo/widget"
 )
 
 // ─── Reactive State Variables ─────────────────────────────────────────
@@ -62,8 +60,9 @@ var (
 	// (e.g., "SPI0 RX"). Empty string means no function is active.
 	selectedPeriphFunc = ui.NewState("")
 
-	// isDark tracks the current theme mode for the toggle.
-	isDark = ui.NewState(false)
+	// rightTab is the selected tab in the Pinout page's right panel
+	// (0 = Assignments, 1 = AI Assistant).
+	rightTab = ui.NewState(0)
 
 	// AI settings state.
 	aiProviderChoice = ui.NewState("auto")
@@ -74,15 +73,14 @@ var (
 	aiStatus = ui.NewState("loading")
 )
 
-// Persistent theme toggle widget — must live at package level.
-var themeToggle = ui.Toggle(false).OnChange(func(on bool) {
-	isDark.Set(on)
-	if on {
-		themeRefVal.Set(theme.FluentDark())
-	} else {
-		themeRefVal.Set(theme.FluentLight())
-	}
-})
+// themeDropdown picks one of appThemes (tokens.go). Like every
+// stateful widget it lives at package level.
+var themeDropdown = ui.Dropdown(themeNames()...).
+	SetSelected(0).
+	DDWidth(180).
+	OnSelect(func(i int, _ string) {
+		themeRefVal.Set(appThemes[i].Build())
+	})
 
 // ─── Theme Reference ──────────────────────────────────────────────────
 //
@@ -90,29 +88,14 @@ var themeToggle = ui.Toggle(false).OnChange(func(on bool) {
 // to ui.WithThemeRef(). Calling themeRefVal.Set(newTheme) swaps the
 // theme at runtime — all widgets re-render with new colors instantly.
 
-var themeRefVal = ui.NewThemeRef(theme.FluentLight())
+var themeRefVal = ui.NewThemeRef(workbenchDark())
 
-// ─── Persistent SideNav Widget ────────────────────────────────────────
+// ─── Page routing ────────────────────────────────────────────────────
 //
-// IMPORTANT: This is a lower-level widget (widget.NewSideNav), not the
-// declarative ui.SideNav(). We store it at package level because Gio's
-// Clickable widgets track mouse press/release events across frames.
-// If we recreated the SideNav every frame (as ui.SideNav() does),
-// the Clickable that received the mouse-down would be discarded before
-// the mouse-up, and clicks would never register.
-//
-// We wrap this in a ui.ViewFunc in layout.go to bridge it into the
-// declarative View tree.
+// currentPage is a plain int: it only changes in tap handlers, which run
+// on the UI goroutine and are followed by a redraw anyway.
 
-var (
-	currentPage int
-
-	sideNav = widget.NewSideNav(
-		widget.NavItem{Label: "Pinout", Icon: "\u25A0"},   // ■
-		widget.NavItem{Label: "My Pins", Icon: "\u2611"},  // ☑
-		widget.NavItem{Label: "Settings", Icon: "\u2699"}, // ⚙
-	).WithOnSelect(func(i int) { currentPage = i }).WithWidth(180)
-)
+var currentPage int
 
 // ─── AI Engine ────────────────────────────────────────────────────────
 //
@@ -204,6 +187,18 @@ var myPinsScrollList = func() *giowidget.List {
 }()
 
 var assignedPinsScrollList = func() *giowidget.List {
+	l := &giowidget.List{}
+	l.Axis = layout.Vertical
+	return l
+}()
+
+var leftPanelScroll = func() *giowidget.List {
+	l := &giowidget.List{}
+	l.Axis = layout.Vertical
+	return l
+}()
+
+var canvasScroll = func() *giowidget.List {
 	l := &giowidget.List{}
 	l.Axis = layout.Vertical
 	return l

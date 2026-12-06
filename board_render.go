@@ -6,6 +6,8 @@
 // │  • clip.UniformRRect / clip.Ellipse + paint.FillShape for shapes   │
 // │  • A single mm→px scale so drawing, pads and labels always line up │
 // │  • Per-pin widget.Clickable kept at package level (pinClickables)  │
+// │  • op.Record to measure text before drawing (pills that hug text)  │
+// │  • Caching recorded ops across frames (the dotted canvas grid)     │
 // │                                                                    │
 // │  Why: the first version of Pingo positioned labels against one     │
 // │  SVG (the Pico) using constants measured from that file. That does │
@@ -25,21 +27,24 @@ import (
 	"image/color"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget/material"
 
 	"github.com/amken3d/Pingo/pindata"
 	"github.com/amken3d/immygo/theme"
+	"github.com/amken3d/immygo/ui"
 )
 
 const (
 	headerPitchMM = 2.54 // 0.1" — every board here uses standard pitch
-	pitchDp       = 22   // on-screen distance between two header pins
-	labelColW     = 280  // max dp width of each label column
+	pitchDp       = 23   // on-screen distance between two header pins
+	labelColW     = 300  // max dp width of each label column
 )
 
 // Board colours per family (PCB solder mask).
@@ -75,7 +80,50 @@ func materialTheme(th *theme.Theme) *material.Theme {
 // sharedMaterial is reused across frames (only touched on the UI goroutine).
 var sharedMaterial *material.Theme
 
-// layoutHeaderDiagram draws a two-header dev board with interactive pin
+// ─── Canvas ──────────────────────────────────────────────────────────
+
+// pinCanvas is the centre area of the Pinout page: a dotted "workbench"
+// background with the board diagram scrolled on top of it.
+func pinCanvas(diagram ui.View) ui.View {
+	return ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+		size := gtx.Constraints.Max
+		paint.FillShape(gtx.Ops, canvasColor(th), clip.Rect{Max: size}.Op())
+		drawDotGrid(gtx, size, canvasDotColor(th))
+		ui.Layout(gtx, th, ui.ScrollPersistent(canvasScroll, diagram))
+		return layout.Dimensions{Size: size}
+	})
+}
+
+// dotGrid caches the recorded dot pattern. Thousands of tiny squares
+// would be wasteful to rebuild every frame, so they are recorded once
+// into their own op.Ops and replayed with a CallOp until the size,
+// colour or display scale changes.
+var dotGrid struct {
+	ops  op.Ops
+	call op.CallOp
+	key  [4]int
+}
+
+func drawDotGrid(gtx layout.Context, size image.Point, c color.NRGBA) {
+	step, dot := gtx.Dp(18), max(gtx.Dp(1.5), 1)
+	key := [4]int{size.X, size.Y, step, int(c.A)<<24 | int(c.R)<<16 | int(c.G)<<8 | int(c.B)}
+	if key != dotGrid.key {
+		dotGrid.key = key
+		dotGrid.ops.Reset()
+		m := op.Record(&dotGrid.ops)
+		for y := step / 2; y < size.Y; y += step {
+			for x := step / 2; x < size.X; x += step {
+				paint.FillShape(&dotGrid.ops, c, clip.Rect(image.Rect(x, y, x+dot, y+dot)).Op())
+			}
+		}
+		dotGrid.call = m.Stop()
+	}
+	dotGrid.call.Add(gtx.Ops)
+}
+
+// ─── Dev-board diagram ───────────────────────────────────────────────
+
+// layoutHeaderDiagram draws a two-header dev board, centred, with pill
 // labels on both sides and, below it, any extra solder pads.
 func layoutHeaderDiagram(gtx layout.Context, th *theme.Theme, spec pindata.BoardSpec) layout.Dimensions {
 	leftPins, rightPins, extraPins := spec.HeaderSides()
@@ -85,18 +133,30 @@ func layoutHeaderDiagram(gtx layout.Context, th *theme.Theme, spec pindata.Board
 	px := func(v float64) int { return int(v * mm) }
 
 	boardW, boardH := px(spec.BoardWMM), px(spec.BoardLMM)
-	gap := gtx.Dp(4)
-	labelH := gtx.Dp(16)
+	gap := gtx.Dp(8)
+	pillH := gtx.Dp(18)
+	margin := gtx.Dp(28)
 
-	labelW := (gtx.Constraints.Max.X - boardW) / 2
-	labelW = max(min(labelW, gtx.Dp(labelColW)), gtx.Dp(80))
+	avail := gtx.Constraints.Max.X - 2*margin
+	labelW := (avail - boardW) / 2
+	labelW = max(min(labelW, gtx.Dp(labelColW)), gtx.Dp(90))
 	totalW := labelW + boardW + labelW
+
+	// Centre the whole diagram in the canvas.
+	originX := max((gtx.Constraints.Max.X-totalW)/2, 0)
+	origin := op.Offset(image.Pt(originX, margin)).Push(gtx.Ops)
+	defer origin.Pop()
 
 	pinY := func(i int) int { return px(spec.FirstPinMM + float64(i)*headerPitchMM) }
 	padInset := px(1.27 + 0.3) // pad centre distance from the board edge
 
-	// ── Board ───────────────────────────────────────────────────────
+	// ── Board, with a soft drop shadow ──────────────────────────────
 	board := image.Rect(labelW, 0, labelW+boardW, boardH)
+	for i, a := range []uint8{40, 26, 14} {
+		d := gtx.Dp(unit.Dp(3 + 3*i))
+		paint.FillShape(gtx.Ops, color.NRGBA{A: a},
+			clip.UniformRRect(board.Add(image.Pt(0, d/2)).Inset(-d/2), px(1.2)+d).Op(gtx.Ops))
+	}
 	if img := boardImage(spec.Board); img != nil {
 		drawImageInRect(gtx.Ops, img, board)
 	} else {
@@ -111,39 +171,33 @@ func layoutHeaderDiagram(gtx layout.Context, th *theme.Theme, spec pindata.Board
 
 	matTh := materialTheme(th)
 
-	// ── Header labels ───────────────────────────────────────────────
-	for i, p := range leftPins {
-		layoutPinLabel(gtx, matTh, p, image.Pt(0, pinY(i)-labelH/2), labelW-gap, labelH, text.End)
-	}
-	for i, p := range rightPins {
-		layoutPinLabel(gtx, matTh, p, image.Pt(labelW+boardW+gap, pinY(i)-labelH/2), labelW-gap, labelH, text.Start)
-	}
-
-	// Connector ticks between labels and the board edge.
-	tick := color.NRGBA{R: 160, G: 160, B: 160, A: 180}
+	// ── Leader lines from the board edge to each pill ───────────────
+	lead := alpha(th.Palette.OnSurface, 60)
 	for i := range leftPins {
-		drawHLine(gtx.Ops, labelW-gap, pinY(i), labelW, tick)
+		drawHLine(gtx.Ops, labelW-gap, pinY(i), labelW, lead)
 	}
 	for i := range rightPins {
-		drawHLine(gtx.Ops, labelW+boardW, pinY(i), labelW+boardW+gap, tick)
+		drawHLine(gtx.Ops, labelW+boardW, pinY(i), labelW+boardW+gap, lead)
 	}
 
-	// Pin numbers printed on the board next to each pad.
-	numW := gtx.Dp(28)
+	// ── Pills ───────────────────────────────────────────────────────
 	for i, p := range leftPins {
-		num := headerPinNumber(spec, p, i)
-		off := op.Offset(image.Pt(board.Min.X+padInset+px(1.1), pinY(i)-labelH/2)).Push(gtx.Ops)
-		cg := gtx
-		cg.Constraints = layout.Exact(image.Pt(numW, labelH))
-		makePinLabel(matTh, num, text.Start, silkWhite).Layout(cg)
+		layoutPinLabel(gtx, th, matTh, p, image.Pt(0, pinY(i)-pillH/2), labelW-gap, pillH, text.End)
+	}
+	for i, p := range rightPins {
+		layoutPinLabel(gtx, th, matTh, p, image.Pt(labelW+boardW+gap, pinY(i)-pillH/2), labelW-gap, pillH, text.Start)
+	}
+
+	// ── Pin numbers printed on the board next to each pad ───────────
+	numW, numH := gtx.Dp(28), gtx.Dp(16)
+	for i, p := range leftPins {
+		off := op.Offset(image.Pt(board.Min.X+padInset+px(1.1), pinY(i)-numH/2)).Push(gtx.Ops)
+		boardText(gtx, matTh, headerPinNumber(spec, p, i), numW, numH, text.Start, silkWhite)
 		off.Pop()
 	}
 	for i, p := range rightPins {
-		num := headerPinNumber(spec, p, i)
-		off := op.Offset(image.Pt(board.Max.X-padInset-px(1.1)-numW, pinY(i)-labelH/2)).Push(gtx.Ops)
-		cg := gtx
-		cg.Constraints = layout.Exact(image.Pt(numW, labelH))
-		makePinLabel(matTh, num, text.End, silkWhite).Layout(cg)
+		off := op.Offset(image.Pt(board.Max.X-padInset-px(1.1)-numW, pinY(i)-numH/2)).Push(gtx.Ops)
+		boardText(gtx, matTh, headerPinNumber(spec, p, i), numW, numH, text.End, silkWhite)
 		off.Pop()
 	}
 
@@ -151,32 +205,31 @@ func layoutHeaderDiagram(gtx layout.Context, th *theme.Theme, spec pindata.Board
 
 	// ── Extra pads (e.g. Teensy bottom pads) ────────────────────────
 	if len(extraPins) > 0 {
-		y := boardH + gtx.Dp(16)
+		y := boardH + gtx.Dp(24)
 		off := op.Offset(image.Pt(labelW, y)).Push(gtx.Ops)
-		cg := gtx
-		cg.Constraints = layout.Exact(image.Pt(boardW, labelH))
-		makePinLabel(matTh, "Bottom pads", text.Middle, color.NRGBA{R: 120, G: 120, B: 120, A: 255}).Layout(cg)
+		boardText(gtx, matTh, "BOTTOM PADS", boardW, numH, text.Middle, mutedText(th))
 		off.Pop()
-		y += labelH + gtx.Dp(6)
+		y += numH + gtx.Dp(8)
 
 		row := gtx.Dp(pitchDp)
+		half := labelW + boardW/2 - gap/2
 		for i, p := range extraPins {
 			ry := y + (i/2)*row
 			if i%2 == 0 {
-				layoutPinLabel(gtx, matTh, p, image.Pt(0, ry), labelW+boardW/2-gap, labelH, text.End)
+				layoutPinLabel(gtx, th, matTh, p, image.Pt(0, ry), half, pillH, text.End)
 			} else {
-				layoutPinLabel(gtx, matTh, p, image.Pt(labelW+boardW/2+gap, ry), labelW+boardW/2-gap, labelH, text.Start)
+				layoutPinLabel(gtx, th, matTh, p, image.Pt(half+gap, ry), half, pillH, text.Start)
 			}
 		}
 		totalH = y + ((len(extraPins)+1)/2)*row
 	}
 
-	return layout.Dimensions{Size: image.Pt(totalW, totalH)}
+	return layout.Dimensions{Size: image.Pt(originX+totalW, totalH+2*margin)}
 }
 
-// layoutPinLabel draws one pin's label at pos. GPIO pins are clickable;
-// every pin reports hover so the detail panel can describe it.
-func layoutPinLabel(gtx layout.Context, matTh *material.Theme, p pindata.Pin, pos image.Point, w, h int, align text.Alignment) {
+// layoutPinLabel draws one pin's pill at pos. GPIO pins are clickable;
+// every pin reports hover so the inspector can describe it.
+func layoutPinLabel(gtx layout.Context, th *theme.Theme, matTh *material.Theme, p pindata.Pin, pos image.Point, w, h int, align text.Alignment) {
 	idx := p.PhysicalPin - 1
 	if idx < 0 || idx >= len(pinClickables) {
 		return
@@ -193,15 +246,80 @@ func layoutPinLabel(gtx layout.Context, matTh *material.Theme, p pindata.Pin, po
 			handlePinClick(p)
 		}
 	}
-	click.Layout(cg, func(gtx layout.Context) layout.Dimensions {
-		if p.IsGPIO {
-			return makePinLabel(matTh, interactivePinText(p), align, interactivePinColor(p)).Layout(gtx)
-		}
-		return makePinLabel(matTh, formatPinLabel(p), align, colorForPin(p)).Layout(gtx)
-	})
+	look := pinVisual(th, p)
 	if click.Hovered() {
 		setHoverPin(gtx, p)
+		if look.Border.A == 0 {
+			look.Border = alpha(th.Palette.OnSurface, 140)
+		}
+		if look.Bg.A == 0 && p.IsGPIO {
+			look.Bg = th.Palette.SurfaceVariant
+		}
 	}
+	click.Layout(cg, func(gtx layout.Context) layout.Dimensions {
+		return drawPill(gtx, matTh, look, align)
+	})
+}
+
+// drawPill draws a label inside a rounded "pill" that hugs the text,
+// aligned to the start or end of the available width.
+//
+// To size the pill to its text we lay the label out inside op.Record:
+// that measures it without drawing. We then paint the pill and replay
+// the recorded label on top.
+func drawPill(gtx layout.Context, matTh *material.Theme, look pinLook, align text.Alignment) layout.Dimensions {
+	w, h := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	padX := gtx.Dp(9)
+
+	lbl := material.Label(matTh, unit.Sp(12), look.Text)
+	lbl.MaxLines = 1
+	lbl.Color = look.Fg
+	if look.Strong {
+		lbl.Font.Weight = font.SemiBold
+	} else {
+		lbl.Font.Weight = font.Medium
+	}
+
+	m := op.Record(gtx.Ops)
+	lg := gtx
+	lg.Constraints = layout.Constraints{Max: image.Pt(max(w-2*padX, 0), h)}
+	d := lbl.Layout(lg)
+	call := m.Stop()
+
+	pw := min(d.Size.X+2*padX, w)
+	x := 0
+	if align == text.End {
+		x = w - pw
+	}
+	r := image.Rect(x, 0, x+pw, h)
+	rr := clip.UniformRRect(r, h/2)
+	if look.Bg.A > 0 {
+		paint.FillShape(gtx.Ops, look.Bg, rr.Op(gtx.Ops))
+	}
+	if look.Border.A > 0 {
+		paint.FillShape(gtx.Ops, look.Border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: float32(gtx.Dp(1))}.Op())
+	}
+	t := op.Offset(image.Pt(x+padX, (h-d.Size.Y)/2)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	t.Pop()
+	return layout.Dimensions{Size: image.Pt(w, h)}
+}
+
+// boardText draws small single-line text in a w×h box.
+func boardText(gtx layout.Context, matTh *material.Theme, s string, w, h int, align text.Alignment, c color.NRGBA) {
+	cg := gtx
+	cg.Constraints = layout.Exact(image.Pt(w, h))
+	lbl := material.Label(matTh, unit.Sp(11), s)
+	lbl.Font.Weight = font.SemiBold
+	lbl.Alignment = align
+	lbl.MaxLines = 1
+	lbl.Color = c
+	lbl.Layout(cg)
+}
+
+// drawHLine draws a 1dp horizontal line.
+func drawHLine(ops *op.Ops, x1, y, x2 int, c color.NRGBA) {
+	paint.FillShape(ops, c, clip.Rect(image.Rect(x1, y, x2, y+1)).Op())
 }
 
 // setHoverPin records the pin under the cursor for the detail panel.

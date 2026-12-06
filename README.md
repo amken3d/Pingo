@@ -17,7 +17,8 @@ A microcontroller pin selector for Raspberry Pi Pico, Teensy and ESP32 boards �
 - **Board / Chip Switching** — Dropdown selector to switch between all 12 boards and chips instantly
 - **Export** — C/C++ header, TinyGo, MicroPython, CSV and Arduino for every board, plus ESP-IDF for ESP32 boards
 - **AI Assistant** — Built-in chat for pin selection advice, powered by multiple LLM backends (Ollama, Anthropic Claude, Yzma local GGUF)
-- **Dark/Light Themes** — Runtime theme switching with ImmyGo's reactive theme system
+- **Workbench UI** — Dark-first, EDA-style layout: peripheral picker, dotted canvas with pill pin labels, and a pin inspector next to Assignments and AI tabs
+- **12 Themes** — Pingo's Workbench Dark/Light plus ImmyGo's Nord, Catppuccin, Solarized, Material and Fluent; every colour is derived from the active theme
 - **Persistent Settings** — AI provider config saved to `~/.config/pingo/settings.json`
 
 ### Bare Chip QFN View
@@ -47,10 +48,10 @@ ImmyGo apps return a `ui.View` tree from a build function. ImmyGo diffs the tree
 ```go
 ui.Run("Pingo", func() ui.View {
     return ui.VStack(
-        ui.AppBar("Title").Actions(ui.Button("Dark"), themeToggle),
-        ui.HStack(sideNavView, ui.Flex(1, pageContent())),
-    )
-}, ui.Size(1280, 800), ui.WithThemeRef(themeRefVal))
+        topBar(t),
+        ui.Flex(1, ui.HStack(navRail(t), ui.Flex(1, pageContent())).Spacing(0)),
+    ).Spacing(0)
+}, ui.Size(1440, 900), ui.WithThemeRef(themeRefVal))
 ```
 
 Layout primitives like `VStack`, `HStack`, `Flex`, `Spacer`, and `Expanded` compose naturally. Modifier chaining via `ui.Style(view).Background(c).Padding(n).Rounded(r)` keeps styling inline.
@@ -73,29 +74,29 @@ For map state (like pin selections), always replace the entire map — ImmyGo de
 
 ### Persistent Widgets
 
-Stateful Gio widgets (`SideNav`, `Toggle`, `Clickable`, `Editor`) track press/release events across frames. If you recreate them every frame, click state is lost. Store them in package-level variables:
+Stateful Gio widgets (`Dropdown`, `TabBar`, `Clickable`, `Editor`) track press/release events across frames. If you recreate them every frame, click state is lost. Store them in package-level variables:
 
 ```go
 // Correct — persists across frames:
-var themeToggle = ui.Toggle(false).OnChange(func(on bool) { ... })
+var themeDropdown = ui.Dropdown(themeNames()...).OnSelect(func(i int, _ string) { ... })
 
 // Wrong — would break interactivity:
-// toggle := ui.Toggle(false)  // inside a build function
+// dd := ui.Dropdown(...)  // inside a build function
 ```
 
-This is the single most important rule for interactive ImmyGo apps. Pingo uses this for the `SideNav`, theme toggle, pin clickables, dropdown, sliders, and scroll list.
+This is the single most important rule for interactive ImmyGo apps. Pingo uses this for the board and theme dropdowns, the right-panel tab bar, pin clickables, editors, sliders and scroll lists. (`Style(...).OnTap` is the exception: since ImmyGo v0.1.7 it keeps its own state per call site, so the nav rail and list rows can be built inline.)
 
 ### Bridging Gio Widgets with `ViewFunc`
 
 When you need a lower-level Gio widget that ImmyGo doesn't wrap declaratively, `ui.ViewFunc` bridges it into the View tree:
 
 ```go
-sideNavView := ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-    return sideNav.Layout(gtx, th)
+diagram := ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+    return layoutHeaderDiagram(gtx, th, spec)
 })
 ```
 
-Pingo uses this for the `SideNav`, the AI `ChatPanel`, and the custom pin diagram renderer.
+Pingo uses this for the board and chip diagrams, the chat view, and small layout helpers. The reverse direction, laying out a declarative View from Gio code, is `ui.Layout(gtx, th, view)` (ImmyGo v0.1.7); `fillHeight`, `fillWidth` and `cell` in `layout.go` use it.
 
 ### Theme Switching
 
@@ -136,21 +137,25 @@ Building Pingo surfaced several practical insights for working with ImmyGo and G
 
 5. **Hover with plain variables, not reactive state.** Using `ui.NewState[*Pin]` for hover caused infinite re-render loops — every frame created a new pointer, which ImmyGo saw as a state change. The fix: a plain `var currentHoverPin *Pin` set during diagram layout and read by a `ViewFunc` in the same frame. Gio's `Clickable.Hovered()` only returns true on the frame with the pointer event, so the value persists until the next hover.
 
-6. **`Flex` is essential for scroll regions.** A `ui.Scroll` needs to know its available height. Wrapping the scrollable body in `ui.Flex(1, ...)` gives it "all remaining space" after fixed elements like the AppBar, which enables proper scrolling.
+6. **`Flex` is essential for scroll regions.** A `ui.Scroll` needs to know its available height. Wrapping the scrollable body in `ui.Flex(1, ...)` gives it "all remaining space" after fixed elements like the top bar, which enables proper scrolling.
 
 7. **Separate domain logic from UI.** The `pindata/` package has zero UI imports. Board specs, pin definitions, and conflict detection are pure Go — testable and reusable independently of ImmyGo. Peripheral function mapping (SPI, I2C, UART, PWM, ADC) is computed algorithmically from GPIO numbers, matching the RP2040/RP2350 datasheets.
 
 8. **AI calls must be async.** `assistant.Chat()` and `LoadAsync()` block the calling goroutine. Running them on the main thread freezes the UI. Always wrap in `go func() { ... }()`.
 
-9. **Page routing is just a switch.** No router library needed. A package-level `currentPage int` and a `switch` statement in the build function is simple and effective. The `SideNav.WithOnSelect()` callback updates the index.
+9. **Page routing is just a switch.** No router library needed. A package-level `currentPage int` and a `switch` statement in the build function is simple and effective. Each nav-rail item's `OnTap` updates the index.
 
 10. **Settings persistence needs care with secrets.** Non-secret config (provider, model, temperature) is saved to `~/.config/pingo/settings.json`. API keys are *never* written to disk — they're held in memory for the session or read from environment variables.
 
-11. **Reserve fixed space for dynamic content.** The hover detail panel always reserves room for a title and three caption lines, using space placeholders when empty. This prevents layout jumps when hovering between pins with different amounts of information.
+11. **Reserve fixed space for dynamic content.** The pin inspector has a minimum height, so the tabs below it don't jump when hovering between pins with different amounts of information.
 
 12. **Redraw on demand (ImmyGo v0.1.7+).** ImmyGo only draws a frame for input, `State` changes, `ui.Post` or an invalidate. Anything a goroutine changes in a plain variable needs `ui.Post`; a view that reads a value set later in the same frame (the hover panel) must request one more frame with `gtx.Execute(op.InvalidateCmd{})`.
 
 13. **Model the hardware, not one board.** Supporting a second family forced a `pindata.Family` layer (GPIO naming, AI rules), a `Layout` + millimetre dimensions per board instead of constants measured from one SVG, and a `Routed` flag for functions that reach a pin through a GPIO matrix. Adding a board is now a pin table, not UI code.
+
+14. **Design tokens, not colour literals.** `tokens.go` derives every colour (pin states, category accents, canvas) from the active `theme.Theme`, choosing brighter or deeper variants for dark and light backgrounds. That is what makes all 12 themes work without per-theme code.
+
+15. **Know the layout defaults.** ImmyGo stacks add 8dp between children (use `.Spacing(0)` for panels that should touch), `Style(v).Width()` caps width rather than fixing it, and buttons draw at content size. `layout.go` has small `ViewFunc` helpers for exact widths and full-height panels.
 
 ## Getting Started
 
@@ -224,13 +229,16 @@ Configure providers in the Settings page within the app.
 ```
 main.go              App entry point, ui.Run, theme, window options
 state.go             Reactive state, AI engine, persistent widgets, board switching
-layout.go            Main layout: AppBar, SideNav, page routing
-page_pinout.go       Pinout viewer, QFN chip diagram, pin selector, hover details, AI chat
-board_render.go      Draws any two-header dev board from its dimensions (ViewFunc + Gio ops)
+tokens.go            Workbench themes, theme picker list, semantic colour tokens
+layout.go            App shell: top bar, nav rail, page routing, layout helpers
+page_pinout.go       Pinout workbench: peripheral picker, inspector, Assignments/AI tabs
+pin_style.go         How a pin label looks in each state (one source for both diagrams)
+board_render.go      Dotted canvas + any two-header dev board drawn from its dimensions
+chip_render.go       Bare-chip QFN diagram
 chat_view.go         Chat panel with selectable text
 export.go            C, TinyGo, MicroPython, CSV, Arduino and ESP-IDF exports
-page_mypins.go       Selected pins summary with conflict detection
-page_settings.go     AI provider & app settings
+page_mypins.go       Review, name, design checks and export
+page_settings.go     AI provider & generation settings
 svg.go               Embedding & rasterizing SVG assets
 config.go            Settings persistence
 pindata/

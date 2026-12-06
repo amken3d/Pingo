@@ -63,7 +63,7 @@ func main() {
 		return buildApp()
 	},
 		// Set the initial window size to 1280×800.
-		ui.Size(1280, 800),
+		ui.Size(1440, 900),
 
 		// WithThemeRef allows runtime theme switching.
 		// We pass a *ThemeRefValue created in state.go; calling

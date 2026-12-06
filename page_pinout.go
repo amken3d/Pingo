@@ -1,14 +1,21 @@
 // ┌──────────────────────────────────────────────────────────────────────┐
-// │  page_pinout.go — Interactive Pinout & Pin Selector (CubeMX-style) │
+// │  page_pinout.go — Pinout Workbench (three panels)                  │
 // │                                                                    │
-// │  The pinout page is the primary pin selection interface:            │
-// │  1. Select a peripheral category (SPI, I2C, UART, etc.)           │
-// │  2. Pick a specific function (e.g., SPI0 RX)                      │
-// │  3. Click an eligible pin on the diagram to assign it              │
-// │  4. Click an assigned pin to deassign it                           │
+// │   ┌ left 264dp ─┬────────── canvas ───────────┬ right 344dp ──┐    │
+// │   │ board card  │                             │ inspector     │    │
+// │   │ peripherals │   dotted canvas + diagram   │ [Pins][AI]    │    │
+// │   │ functions   │   (board_render/chip_render)│ tab content   │    │
+// │   └─────────────┴──────── legend ─────────────┴───────────────┘    │
 // │                                                                    │
-// │  Eligible pins highlight in cyan, assigned pins show their         │
-// │  function in the peripheral's category color.                      │
+// │  Workflow: pick a peripheral → pick a function → click a           │
+// │  highlighted pin. Click an assigned pin to free it.                │
+// │                                                                    │
+// │  Demonstrates:                                                     │
+// │  • Declarative panels built from VStack/HStack + Style modifiers   │
+// │  • Selectable list rows with Style(...).OnTap (stable in loops)    │
+// │  • ui.TabBar driven by a State[int]                                │
+// │  • An inspector that reads a plain variable set during diagram     │
+// │    layout (see setHoverPin in board_render.go)                     │
 // └──────────────────────────────────────────────────────────────────────┘
 package main
 
@@ -19,86 +26,378 @@ import (
 	"sort"
 	"strings"
 
-	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
-	"github.com/amken3d/Pingo/pindata"
 	"github.com/amken3d/immygo/theme"
 	"github.com/amken3d/immygo/ui"
+	immywidget "github.com/amken3d/immygo/widget"
+
+	"github.com/amken3d/Pingo/pindata"
 )
 
-// Persistent click state for physical pins.
-// 80 covers the largest variant (RP2350B QFN-80).
+// Persistent click state for physical pins (80 covers the RP2350B QFN-80).
 var pinClickables [80]widget.Clickable
 
-// currentHoverPin holds the pin currently under the cursor.
-// Plain variable (not reactive state) to avoid infinite re-render loops.
-// Set during diagram layout, read by pinHoverDetail's ViewFunc in the same frame.
+// currentHoverPin is the pin the inspector describes. A plain variable,
+// not State: it is set during diagram layout every frame the pointer is
+// over a pin, and State.Set would trigger endless redraws.
 var currentHoverPin *pindata.Pin
 
+// rightTabs switches the right panel between assignments and the AI.
+var rightTabs = ui.TabBar("Assignments", "AI Assistant").OnSelect(func(i int) { rightTab.Set(i) })
+
 func pinoutPage() ui.View {
+	t := curTheme()
 	spec := currentSpec()
 
-	var pinDiagram ui.View
-
+	var diagram ui.View
 	if spec.Layout == pindata.LayoutQFN {
-		allPins := spec.Pins
-		pinDiagram = ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-			return layoutChipDiagram(gtx, th, allPins)
+		diagram = ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+			return layoutChipDiagram(gtx, th, spec)
 		})
 	} else {
-		// Any two-header dev board: see board_render.go.
-		pinDiagram = ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+		diagram = ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return layoutHeaderDiagram(gtx, th, spec)
 		})
 	}
 
-	var specLine string
-	if spec.FlashKB > 0 {
-		specLine = fmt.Sprintf("%s — %s, %s @ %d MHz, %d KB RAM, %d KB Flash",
-			spec.Chip, spec.CPUArch, coreCount(spec.CPUCores), spec.MaxClockMHz, spec.RAMKB, spec.FlashKB)
-	} else {
-		specLine = fmt.Sprintf("%s — %s, %s @ %d MHz, %d KB SRAM, external flash",
-			spec.Chip, spec.CPUArch, coreCount(spec.CPUCores), spec.MaxClockMHz, spec.RAMKB)
-	}
-	var counts []string
-	for _, cat := range spec.Categories() {
-		counts = append(counts, fmt.Sprintf("%s: %d", cat, len(pindata.PinsForCategory(spec, cat))))
-	}
-	periphLine := "Pins per peripheral — " + strings.Join(counts, "  |  ")
+	return ui.HStack(
+		fixedWidth(264, ui.Style(ui.ScrollPersistent(leftPanelScroll, leftPanel(t, spec))).Background(t.Palette.Surface)),
+		vline(),
+		ui.Flex(1, ui.VStack(
+			ui.Flex(1, pinCanvas(diagram)),
+			fillWidth(legendBar(t)),
+		).Spacing(0)),
+		vline(),
+		fixedWidth(344, panel(t, rightPanel(t, spec))),
+	).Spacing(0)
+}
 
-	infoLines := []ui.View{
-		ui.Text(specLine).Caption().Center(),
-		ui.Text(spec.SpecLine).Caption().Center(),
-		ui.Text(periphLine).Caption().Center(),
+// ─── Left panel: board + peripheral picker ───────────────────────────
+
+func leftPanel(t *theme.Theme, spec pindata.BoardSpec) ui.View {
+	views := []ui.View{boardCard(t, spec), ui.FixedSpacer(0, 20), overline(t, "PERIPHERALS"), ui.FixedSpacer(0, 6)}
+
+	filter := activeFilter.Get()
+	for _, cat := range spec.Categories() {
+		views = append(views, categoryRow(t, spec, cat, cat == filter))
+	}
+
+	if filter != "" && filter != "All" {
+		views = append(views, ui.FixedSpacer(0, 18), overline(t, "FUNCTIONS · "+strings.ToUpper(filter)), ui.FixedSpacer(0, 6))
+		assignedTo := map[string]int{}
+		for gp, fn := range selections.Get() {
+			assignedTo[fn.Name] = gp
+		}
+		for _, fn := range functionsForCategory(spec, filter) {
+			gp, used := assignedTo[fn]
+			views = append(views, functionRow(t, spec, filter, fn, gp, used))
+		}
+		views = append(views, ui.FixedSpacer(0, 10),
+			ui.Text("Click a highlighted pin to assign. Click an assigned pin to free it.").Small().Color(mutedText(t)))
+	} else {
+		views = append(views, ui.FixedSpacer(0, 10),
+			ui.Text("Pick a peripheral to see its functions and where they can go.").Small().Color(mutedText(t)))
+	}
+	return ui.Style(ui.VStack(views...).Spacing(2)).Padding(16)
+}
+
+// boardCard summarises the selected board.
+func boardCard(t *theme.Theme, spec pindata.BoardSpec) ui.View {
+	mem := fmt.Sprintf("%s RAM · %s flash", kb(spec.RAMKB), kb(spec.FlashKB))
+	if spec.FlashKB == 0 {
+		mem = fmt.Sprintf("%s RAM · external flash", kb(spec.RAMKB))
+	}
+	rows := []ui.View{
+		ui.Text(spec.Name).Subtitle(),
+		ui.Text(spec.Family.Info().Name).Small().Color(mutedText(t)),
+		ui.FixedSpacer(0, 10),
+		kv(t, "Chip", spec.Chip),
+		kv(t, "CPU", fmt.Sprintf("%s %s @ %d MHz", coreCount(spec.CPUCores), spec.CPUArch, spec.MaxClockMHz)),
+		kv(t, "Memory", mem),
 	}
 	if spec.Wireless != "" {
-		infoLines = append(infoLines, ui.Text("Wireless: "+spec.Wireless).Caption().Center())
+		rows = append(rows, kv(t, "Radio", spec.Wireless))
 	}
+	rows = append(rows, ui.FixedSpacer(0, 6), ui.Text(spec.SpecLine).Small().Color(mutedText(t)))
 	if spec.DataNote != "" {
-		infoLines = append(infoLines, ui.Text(spec.DataNote).Caption().Center().Color(cautionColor))
+		rows = append(rows, ui.FixedSpacer(0, 8), callout(t, spec.DataNote))
+	}
+	return card(t, fillWidth(ui.VStack(rows...).Spacing(3)))
+}
+
+func kv(t *theme.Theme, k, v string) ui.View {
+	return ui.HStack(
+		cell(56, ui.Text(k).Small().Color(mutedText(t))),
+		ui.Flex(1, ui.Text(v).Small()),
+	)
+}
+
+// callout is a caution box: tinted background, warning icon, text.
+func callout(t *theme.Theme, msg string) ui.View {
+	return ui.Style(ui.HStack(
+		ui.Icon(immywidget.IconWarning).Size(16).Color(cautionColor(t)),
+		ui.FixedSpacer(8, 0),
+		ui.Flex(1, ui.Text(msg).Small()),
+	)).Padding(10).Background(alpha(cautionColor(t), 22)).Rounded(8)
+}
+
+func categoryRow(t *theme.Theme, spec pindata.BoardSpec, cat string, selected bool) ui.View {
+	c := categoryColor(t, cat)
+	n := len(pindata.PinsForCategory(spec, cat))
+	bg := alpha(c, 0)
+	fg := t.Palette.OnSurface
+	if selected {
+		bg, fg = alpha(c, 40), c
+	}
+	row := ui.HStack(
+		swatch(c, 10, 10, 3),
+		ui.FixedSpacer(10, 0),
+		ui.Text(cat).Bold().Color(fg),
+		ui.Spacer(),
+		ui.Text(fmt.Sprintf("%d pins", n)).Small().Color(mutedText(t)),
+	).Center()
+	return ui.Style(row).PaddingXY(10, 7).Background(bg).Rounded(8).OnTap(func() {
+		if activeFilter.Get() == cat {
+			activeFilter.Set("")
+		} else {
+			activeFilter.Set(cat)
+		}
+		selectedPeriphFunc.Set("")
+	})
+}
+
+func functionRow(t *theme.Theme, spec pindata.BoardSpec, cat, fn string, gp int, used bool) ui.View {
+	c := categoryColor(t, cat)
+	active := selectedPeriphFunc.Get() == fn
+	bg, fg, sub := alpha(c, 0), t.Palette.OnSurface, mutedText(t)
+	if active {
+		bg, fg, sub = c, onColor(c), onColor(c)
+	}
+	right := ui.Text("").Small()
+	if used {
+		right = ui.Text(spec.GPIOName(gp)).Small().Color(sub)
+	}
+	row := ui.HStack(
+		swatch(alpha(c, 200), 6, 6, 3),
+		ui.FixedSpacer(10, 0),
+		ui.Text(fn).Color(fg),
+		ui.Spacer(),
+		right,
+	).Center()
+	return ui.Style(row).PaddingXY(10, 6).Background(bg).Rounded(8).OnTap(func() {
+		if selectedPeriphFunc.Get() == fn {
+			selectedPeriphFunc.Set("")
+		} else {
+			selectedPeriphFunc.Set(fn)
+		}
+	})
+}
+
+// swatch is a small rounded colour square.
+func swatch(c color.NRGBA, w, h, r unit.Dp) ui.View {
+	return ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+		sz := image.Pt(gtx.Dp(w), gtx.Dp(h))
+		paint.FillShape(gtx.Ops, c, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(r)).Op(gtx.Ops))
+		return layout.Dimensions{Size: sz}
+	})
+}
+
+// ─── Canvas legend ───────────────────────────────────────────────────
+
+func legendBar(t *theme.Theme) ui.View {
+	item := func(c color.NRGBA, s string) ui.View {
+		return ui.HStack(swatch(c, 10, 10, 5), ui.FixedSpacer(6, 0), ui.Text(s).Small().Color(mutedText(t))).Center()
+	}
+	return ui.Style(ui.HStack(
+		item(t.Palette.OnSurface, "GPIO"),
+		item(cautionColor(t), "Has caveat"),
+		item(eligibleColor(t), "Can take function"),
+		item(alpha(eligibleColor(t), 110), "Via GPIO matrix"),
+		item(powerColor(t), "Power"),
+		item(groundColor(t), "Ground"),
+		item(specialColor(t), "Special"),
+	).Spacing(18).Center()).PaddingXY(16, 10).Background(canvasColor(t))
+}
+
+// ─── Right panel: inspector + tabs ───────────────────────────────────
+
+func rightPanel(t *theme.Theme, spec pindata.BoardSpec) ui.View {
+	var body ui.View
+	if rightTab.Get() == 1 {
+		body = aiTab(t, spec)
+	} else {
+		body = assignmentsTab(t, spec)
+	}
+	return ui.VStack(
+		inspector(t, spec),
+		ui.FixedSpacer(0, 14),
+		rightTabs,
+		ui.FixedSpacer(0, 10),
+		ui.Flex(1, body),
+	).Spacing(0)
+}
+
+// inspector describes the pin under the cursor (or the last one hovered).
+func inspector(t *theme.Theme, spec pindata.BoardSpec) ui.View {
+	hp := currentHoverPin
+	if hp == nil {
+		return ui.Style(card(t, fillWidth(ui.VStack(
+			overline(t, "INSPECTOR"),
+			ui.FixedSpacer(0, 8),
+			ui.Text("Hover a pin on the board").Bold(),
+			ui.Text("Its functions, assignment and caveats appear here.").Small().Color(mutedText(t)),
+		).Spacing(2)))).MinHeight(190)
+	}
+	p := *hp
+
+	title := p.Label
+	sub := fmt.Sprintf("Pin %d", p.PhysicalPin)
+	if p.IsGPIO {
+		title = spec.GPIOName(p.GPIO)
+		sub = fmt.Sprintf("Silkscreen %s  ·  pin %d", p.Label, p.PhysicalPin)
 	}
 
-	// ── Left column: header info (rigid) + pin diagram (fills remaining) ──
-	leftCol := ui.VStack(
-		ui.Text(spec.Name).Headline().Center(),
-		ui.VStack(infoLines...),
-		ui.Divider(),
-		peripheralSelector(spec),
-		ui.Text("Select a peripheral, pick a function, then click an eligible pin. Click an assigned pin to remove it. Orange pins have caveats: hover for details.").Caption(),
-		ui.Divider(),
-		pinHoverDetail(),
-		ui.Flex(1, ui.Scroll(pinDiagram)),
-	).Spacing(4)
+	rows := []ui.View{
+		ui.HStack(overline(t, "INSPECTOR"), ui.Spacer(), statusChip(t, p)).Center(),
+		ui.FixedSpacer(0, 6),
+		ui.Text(title).Subtitle(),
+		ui.Text(sub).Small().Color(mutedText(t)),
+	}
 
-	// ── Right column: assigned pins (top 60%) + AI assistant (bottom 40%) ──
+	var fixed []pindata.Function
+	var routed []string
+	seen := map[string]bool{}
+	for _, f := range p.Functions {
+		switch {
+		case f.Category == "GPIO":
+		case f.Routed:
+			if !seen[f.Category] {
+				seen[f.Category] = true
+				routed = append(routed, f.Category)
+			}
+		default:
+			fixed = append(fixed, f)
+		}
+	}
+	if len(fixed) > 0 {
+		var chips []ui.View
+		for _, f := range fixed {
+			chips = append(chips, chip(categoryColor(t, f.Category), f.Name))
+		}
+		rows = append(rows, ui.FixedSpacer(0, 10), overline(t, "FUNCTIONS"), ui.FixedSpacer(0, 4), wrapRows(chips, 3))
+	}
+	if len(routed) > 0 {
+		var chips []ui.View
+		for _, c := range routed {
+			chips = append(chips, chip(mix(categoryColor(t, c), t.Palette.OnSurface, 0.3), c))
+		}
+		rows = append(rows, ui.FixedSpacer(0, 10), overline(t, "VIA GPIO MATRIX"), ui.FixedSpacer(0, 4), wrapRows(chips, 5))
+	}
+
+	cautions := append(append([]string{}, p.Warnings...), p.ADCWarnings...)
+	if len(cautions) > 0 {
+		rows = append(rows, ui.FixedSpacer(0, 10))
+		for _, w := range cautions {
+			rows = append(rows, callout(t, w), ui.FixedSpacer(0, 4))
+		}
+	}
+	for _, n := range p.Notes {
+		rows = append(rows, ui.FixedSpacer(0, 4), ui.Text(n).Small().Color(mutedText(t)))
+	}
+	return ui.Style(card(t, fillWidth(ui.VStack(rows...).Spacing(2)))).MinHeight(190)
+}
+
+func statusChip(t *theme.Theme, p pindata.Pin) ui.View {
+	switch {
+	case p.IsPower:
+		return chip(powerColor(t), "Power")
+	case p.IsGround:
+		return chip(groundColor(t), "Ground")
+	case !p.IsGPIO:
+		return chip(specialColor(t), "Special")
+	}
+	if fn, ok := selections.Get()[p.GPIO]; ok {
+		c := categoryColor(t, fn.Category)
+		return ui.Style(ui.Text(fn.Name).Small().Color(onColor(c))).PaddingXY(8, 3).Background(c).Rounded(10)
+	}
+	return chip(t.Palette.Success, "Available")
+}
+
+// chip is a small tinted label.
+func chip(c color.NRGBA, s string) ui.View {
+	return ui.Style(ui.Text(s).Small().Color(c)).PaddingXY(8, 3).Background(alpha(c, 34)).Rounded(10)
+}
+
+// wrapRows lays views out n per row (ImmyGo stacks don't wrap).
+func wrapRows(views []ui.View, n int) ui.View {
+	var rows []ui.View
+	for i := 0; i < len(views); i += n {
+		rows = append(rows, ui.HStack(views[i:min(i+n, len(views))]...).Spacing(6))
+	}
+	return ui.VStack(rows...).Spacing(6)
+}
+
+// ─── Assignments tab ─────────────────────────────────────────────────
+
+func assignmentsTab(t *theme.Theme, spec pindata.BoardSpec) ui.View {
+	sel := selections.Get()
+	if len(sel) == 0 {
+		return ui.VStack(
+			ui.FixedSpacer(0, 24),
+			ui.Icon(immywidget.IconAdd).Size(28).Color(mutedText(t)),
+			ui.FixedSpacer(0, 8),
+			ui.Text("No pins assigned yet").Bold(),
+			ui.Text("Pick a peripheral on the left, then click a highlighted pin.").Small().Color(mutedText(t)).Center(),
+		).Center()
+	}
+
+	gpios := make([]int, 0, len(sel))
+	for gp := range sel {
+		gpios = append(gpios, gp)
+	}
+	sort.Ints(gpios)
+
+	names := customNames.Get()
+	rows := make([]ui.View, 0, len(gpios))
+	for _, gp := range gpios {
+		g, fn := gp, sel[gp]
+		c := categoryColor(t, fn.Category)
+		title := spec.GPIOName(g)
+		if n := names[g]; n != "" {
+			title += "  ·  " + n
+		}
+		rows = append(rows, ui.Style(ui.HStack(
+			swatch(c, 4, 30, 2),
+			ui.FixedSpacer(10, 0),
+			ui.Flex(1, ui.VStack(
+				ui.Text(title).Bold(),
+				ui.Text(fn.Name+"  ·  "+fn.Category).Small().Color(mutedText(t)),
+			)),
+			ui.Icon(immywidget.IconClose).Size(16).Color(mutedText(t)).OnTap(func() { removePin(g) }),
+		).Center()).PaddingXY(10, 8).Background(t.Palette.SurfaceVariant).Rounded(8))
+	}
+
+	return ui.VStack(
+		ui.HStack(
+			ui.Text(fmt.Sprintf("%d assigned", len(sel))).Small().Color(mutedText(t)),
+			ui.Spacer(),
+			ui.Button("Clear all").TextButton().OnClick(clearAllSelections),
+		).Center(),
+		ui.FixedSpacer(0, 6),
+		ui.Flex(1, ui.ScrollPersistent(assignedPinsScrollList, ui.VStack(rows...).Spacing(6))),
+		ui.FixedSpacer(0, 10),
+		ui.Button("Review & export").OnClick(func() { currentPage = 1 }),
+	)
+}
+
+// ─── AI tab ──────────────────────────────────────────────────────────
+
+func aiTab(t *theme.Theme, spec pindata.BoardSpec) ui.View {
 	sel := selections.Get()
 	var selCtx string
 	if len(sel) > 0 {
@@ -116,201 +415,51 @@ func pinoutPage() ui.View {
 	} else {
 		selCtx = "No pins selected yet."
 	}
-	selectionContext := selCtx
 
-	// Assigned pins (scrollable, capped so it doesn't push AI off screen).
-	rightTop := ui.Style(
-		ui.ScrollPersistent(assignedPinsScrollList,
-			ui.Style(selectionTable()).Padding(8),
-		),
-	).MaxHeight(300)
-
-	// AI assistant section.
 	status := aiStatus.Get()
 	var statusView ui.View
 	switch {
 	case strings.HasPrefix(status, "ready:"):
-		provider := strings.TrimPrefix(status, "ready: ")
-		statusView = ui.Text("Connected: " + provider).Caption().Color(color.NRGBA{R: 50, G: 180, B: 50, A: 255})
+		statusView = chip(t.Palette.Success, strings.TrimSpace(strings.TrimPrefix(status, "ready:")))
 	case strings.HasPrefix(status, "error:"):
-		errMsg := strings.TrimPrefix(status, "error: ")
-		statusView = ui.Text("Error: " + errMsg).Caption().Color(color.NRGBA{R: 220, G: 50, B: 50, A: 255})
+		statusView = chip(t.Palette.Error, "Error")
 	default:
-		statusView = ui.Text("Loading AI engine...").Caption().Color(color.NRGBA{R: 180, G: 150, B: 50, A: 255})
+		statusView = chip(cautionColor(t), "Loading…")
 	}
 
-	var aiHint ui.View
-	if len(sel) == 0 {
-		aiHint = ui.Text("Tip: Select pins first, or ask about pin assignments.").Caption().Color(color.NRGBA{R: 180, G: 150, B: 50, A: 255})
-	} else {
-		aiHint = ui.Text(fmt.Sprintf("Context: %d pins selected.", len(sel))).Caption()
-	}
-
-	applyResult := aiApplyStatus.Get()
-	var applyStatusView ui.View
-	if applyResult != "" {
-		applyStatusView = ui.Text(applyResult).Caption()
-	} else {
-		applyStatusView = ui.Text("").Caption()
-	}
-
-	// Quick action buttons — stacked in two rows to avoid overflow.
-	quickActions := ui.VStack(
-		ui.HStack(
-			ui.Button("I2C pins?").OnClick(func() {
-				askAI("What are the best GPIO pins to use for I2C on this board? " + selectionContext)
-			}),
-			ui.Button("SPI setup?").OnClick(func() {
-				askAI("Recommend a good SPI pin configuration. " + selectionContext)
-			}),
-		).Spacing(4),
-		ui.HStack(
-			ui.Button("Check pins").OnClick(func() {
-				askAI("Review my pin selections for conflicts or issues: " + selectionContext)
-			}),
-			ui.Button("Apply AI").OnClick(func() {
-				result := applySuggestions()
-				aiApplyStatus.Set(result)
-			}),
-		).Spacing(4),
-		applyStatusView,
-	).Spacing(2)
-
-	rightBottom := ui.VStack(
-		ui.Divider(),
-		ui.HStack(
-			ui.Text("AI Assistant").Title(),
-			ui.Spacer(),
-			statusView,
-		),
-		aiHint,
-		quickActions,
-		ui.Flex(1, selectableChatView()),
-	).Spacing(4)
-
-	rightCol := ui.VStack(
-		rightTop,
-		ui.Flex(1, rightBottom),
-	)
-
-	// ── Two-column layout: 70/30 split ──
-	return ui.HStack(
-		ui.Flex(7, ui.Style(leftCol).Padding(8)),
-		ui.Flex(3, ui.Style(rightCol).Padding(8)),
-	)
-}
-
-// peripheralSelector builds the category + function picker.
-// Row 1: peripheral category buttons (toggle on/off).
-// Row 2: specific function buttons for the active category.
-func peripheralSelector(spec pindata.BoardSpec) ui.View {
-	filter := activeFilter.Get()
-	activeFn := selectedPeriphFunc.Get()
-
-	categories := spec.Categories()
-	var catBtns []ui.View
-	for _, cat := range categories {
-		c := cat
-		btn := ui.Button(c).OnClick(func() {
-			if activeFilter.Get() == c {
-				activeFilter.Set("")
-				selectedPeriphFunc.Set("")
-			} else {
-				activeFilter.Set(c)
-				selectedPeriphFunc.Set("")
-			}
-		})
-		if c == filter {
-			catBtns = append(catBtns, ui.Style(btn).Background(categoryToColor(c)))
-		} else {
-			catBtns = append(catBtns, btn)
+	// Quick actions are pills rather than buttons: compact, and they line
+	// up regardless of label length.
+	pill := func(label string, filled bool, fn func()) ui.View {
+		bg, fg := alpha(t.Palette.Primary, 30), t.Palette.Primary
+		if filled {
+			bg, fg = t.Palette.Primary, t.Palette.OnPrimary
 		}
+		return ui.Style(ui.Text(label).Small().Color(fg)).PaddingXY(12, 6).Background(bg).Rounded(14).OnTap(fn)
 	}
-
+	quick := func(label, q string) ui.View {
+		return pill(label, false, func() { askAI(q + " " + selCtx) })
+	}
 	views := []ui.View{
-		ui.HStack(catBtns...).Spacing(4),
+		ui.HStack(ui.Text("Ask about pin choices").Small().Color(mutedText(t)), ui.Spacer(), statusView).Center(),
+		ui.FixedSpacer(0, 8),
+		ui.HStack(
+			quick("I2C pins?", "What are the best GPIO pins to use for I2C on this board?"),
+			quick("SPI setup?", "Recommend a good SPI pin configuration."),
+			quick("Check my pins", "Review my pin selections for conflicts or issues:"),
+		).Spacing(6),
+		ui.FixedSpacer(0, 4),
+		ui.HStack(
+			pill("Apply AI suggestions", true, func() { aiApplyStatus.Set(applySuggestions()) }),
+		),
 	}
-
-	if filter != "" {
-		funcs := functionsForCategory(spec, filter)
-		var funcBtns []ui.View
-		for _, fn := range funcs {
-			f := fn
-			btn := ui.Button(f).OnClick(func() {
-				if selectedPeriphFunc.Get() == f {
-					selectedPeriphFunc.Set("")
-				} else {
-					selectedPeriphFunc.Set(f)
-				}
-			})
-			if f == activeFn {
-				funcBtns = append(funcBtns, ui.Style(btn).Background(categoryToColor(filter)))
-			} else {
-				funcBtns = append(funcBtns, btn.Outline())
-			}
-		}
-		// Some families have many functions per category (ESP32: 16 LEDC
-		// channels), and ImmyGo stacks don't wrap, so split into rows.
-		const perRow = 6
-		for i := 0; i < len(funcBtns); i += perRow {
-			views = append(views, ui.HStack(funcBtns[i:min(i+perRow, len(funcBtns))]...).Spacing(4))
-		}
+	if r := aiApplyStatus.Get(); r != "" {
+		views = append(views, ui.FixedSpacer(0, 4), ui.Text(r).Small().Color(mutedText(t)))
 	}
-
-	return ui.VStack(views...).Spacing(4)
+	views = append(views, ui.FixedSpacer(0, 10), ui.Flex(1, selectableChatView()))
+	return ui.VStack(views...).Spacing(2)
 }
 
-// selectionTable shows assigned pins in a table on the right side of the diagram.
-func selectionTable() ui.View {
-	sel := selections.Get()
-	if len(sel) == 0 {
-		return ui.Centered(
-			ui.VStack(
-				ui.Text("Assigned Pins").Title(),
-				ui.Text("No pins assigned yet.").Caption(),
-			).Spacing(4),
-		)
-	}
-
-	// Sort by GPIO number for stable row order across frames.
-	gpios := make([]int, 0, len(sel))
-	for gp := range sel {
-		gpios = append(gpios, gp)
-	}
-	sort.Ints(gpios)
-
-	spec := currentSpec()
-	names := customNames.Get()
-	rows := make([]ui.View, 0, len(gpios))
-	for _, gp := range gpios {
-		fn := sel[gp]
-		label := spec.GPIOName(gp)
-		if name, ok := names[gp]; ok && name != "" {
-			label = fmt.Sprintf("%s (%s)", spec.GPIOName(gp), name)
-		}
-		rows = append(rows,
-			ui.HStack(
-				ui.Badge(fn.Category),
-				ui.Text(label).Bold(),
-				ui.Text(fn.Name).Caption(),
-			).Spacing(8),
-		)
-	}
-
-	items := []ui.View{
-		ui.Text(fmt.Sprintf("Assigned Pins (%d)", len(sel))).Title(),
-		ui.Divider(),
-	}
-	items = append(items, rows...)
-	items = append(items,
-		ui.Divider(),
-		ui.Button("Clear All").OnClick(func() {
-			clearAllSelections()
-		}),
-	)
-
-	return ui.Style(ui.VStack(items...).Spacing(4)).Padding(8)
-}
+// ─── Behaviour ───────────────────────────────────────────────────────
 
 // functionsForCategory returns sorted unique function names for a category.
 func functionsForCategory(spec pindata.BoardSpec, category string) []string {
@@ -331,575 +480,52 @@ func functionsForCategory(spec pindata.BoardSpec, category string) []string {
 	return names
 }
 
-// handlePinClick processes a click on a GPIO pin.
-// If the pin is already assigned, it deassigns it.
-// If a peripheral function is active and the pin supports it, it assigns.
+// handlePinClick toggles an assignment: clicking an assigned pin frees it;
+// clicking an eligible pin while a function is active assigns it there
+// (moving it if it was assigned elsewhere — each function has one pin).
 func handlePinClick(p pindata.Pin) {
 	sel := selections.Get()
-	activeFn := selectedPeriphFunc.Get()
-
-	// Already assigned → deassign (toggle off).
 	if _, ok := sel[p.GPIO]; ok {
 		removePin(p.GPIO)
 		return
 	}
-
+	activeFn := selectedPeriphFunc.Get()
 	if activeFn == "" {
 		return
 	}
-
-	// Assign if pin supports the active function.
-	// Only one pin can hold a given function — remove any existing assignment.
-	for _, f := range p.Functions {
-		if f.Name == activeFn {
-			updated := make(map[int]pindata.Function, len(sel)+1)
-			for k, v := range sel {
-				if v.Name != activeFn {
-					updated[k] = v
-				}
-			}
-			updated[p.GPIO] = f
-			selections.Set(updated)
-			return
+	f, ok := pinFunction(p, activeFn)
+	if !ok {
+		return
+	}
+	updated := make(map[int]pindata.Function, len(sel)+1)
+	for k, v := range sel {
+		if v.Name != activeFn {
+			updated[k] = v
 		}
 	}
+	updated[p.GPIO] = f
+	selections.Set(updated)
 }
 
-// makePinLabel creates a styled material label for a pin.
-func makePinLabel(matTh *material.Theme, labelText string, align text.Alignment, c color.NRGBA) material.LabelStyle {
-	lbl := material.Body2(matTh, labelText)
-	lbl.Font.Weight = font.Bold
-	lbl.Alignment = align
-	lbl.MaxLines = 1
-	lbl.Color = c
-	return lbl
+// askAI sends a question through the chat panel, prefixed with the board,
+// and switches the right panel to the AI tab so the answer is visible.
+func askAI(question string) {
+	spec := currentSpec()
+	rightTab.Set(1)
+	rightTabs.SetSelected(1)
+	chatPanel.SendMessage(fmt.Sprintf("[Board: %s] %s", spec.Name, question))
 }
 
-// interactivePinText returns the label text for a GPIO pin, reflecting
-// assignments and, while a function is being placed, how the pin offers it.
-func interactivePinText(p pindata.Pin) string {
-	sel := selections.Get()
-	if fn, ok := sel[p.GPIO]; ok {
-		return fmt.Sprintf("%s > %s", pinName(p), fn.Name)
+func kb(n int) string {
+	if n >= 1024 && n%1024 == 0 {
+		return fmt.Sprintf("%d MB", n/1024)
 	}
-	if activeFn := selectedPeriphFunc.Get(); activeFn != "" {
-		if f, ok := pinFunction(p, activeFn); ok {
-			if f.Routed {
-				return pinName(p) + " (via GPIO matrix)"
-			}
-			if currentSpec().Family == pindata.FamilyESP32 && f.Category != "ADC" && f.Category != "DAC" && f.Category != "Touch" {
-				return fmt.Sprintf("%s (%s, IO_MUX)", pinName(p), f.Name)
-			}
-			return fmt.Sprintf("%s (%s)", pinName(p), f.Name)
-		}
-		return pinName(p)
-	}
-	return formatPinLabel(p)
-}
-
-// pinFunction looks up a function by name on a pin.
-func pinFunction(p pindata.Pin, name string) (pindata.Function, bool) {
-	for _, f := range p.Functions {
-		if f.Name == name {
-			return f, true
-		}
-	}
-	return pindata.Function{}, false
-}
-
-var (
-	eligibleColor = color.NRGBA{R: 0, G: 200, B: 240, A: 255}   // dedicated pin for the function
-	routedColor   = color.NRGBA{R: 110, G: 150, B: 255, A: 255} // reachable through the GPIO matrix
-	cautionColor  = color.NRGBA{R: 225, G: 115, B: 0, A: 255}   // pin has warnings
-	dimmedColor   = color.NRGBA{R: 120, G: 120, B: 120, A: 100}
-)
-
-// interactivePinColor returns the label color for a GPIO pin based on
-// selection state and the active peripheral function.
-func interactivePinColor(p pindata.Pin) color.NRGBA {
-	// Assigned: use category color.
-	if fn, ok := selections.Get()[p.GPIO]; ok {
-		return categoryToColor(fn.Category)
-	}
-
-	// Selection mode: highlight eligible pins, dim the rest.
-	if activeFn := selectedPeriphFunc.Get(); activeFn != "" {
-		f, ok := pinFunction(p, activeFn)
-		switch {
-		case !ok:
-			return dimmedColor
-		case f.Routed:
-			return routedColor
-		default:
-			return eligibleColor
-		}
-	}
-
-	if len(p.Warnings) > 0 {
-		return cautionColor
-	}
-	return colorForPin(p)
-}
-
-// drawHLine draws a 1px horizontal line.
-func drawHLine(ops *op.Ops, x1, y, x2 int, c color.NRGBA) {
-	stack := clip.Rect(image.Rect(x1, y, x2, y+1)).Push(ops)
-	paint.ColorOp{Color: c}.Add(ops)
-	paint.PaintOp{}.Add(ops)
-	stack.Pop()
-}
-
-// colorForPin returns a label color based on pin type (non-interactive).
-func colorForPin(p pindata.Pin) color.NRGBA {
-	switch {
-	case p.IsGround:
-		return color.NRGBA{R: 128, G: 128, B: 128, A: 255}
-	case p.IsPower:
-		return color.NRGBA{R: 220, G: 50, B: 50, A: 255}
-	case p.IsSpecial:
-		return color.NRGBA{R: 200, G: 150, B: 0, A: 255}
-	default:
-		return color.NRGBA{R: 50, G: 150, B: 50, A: 255}
-	}
+	return fmt.Sprintf("%d KB", n)
 }
 
 func coreCount(n int) string {
 	if n == 1 {
-		return "1 core"
+		return "1×"
 	}
-	return fmt.Sprintf("%d cores", n)
-}
-
-// pinName is the pin's silkscreen label, with the GPIO number added when
-// the silkscreen doesn't show it (ESP32 "TX" → "TX/1", "SVP" → "SVP/36").
-func pinName(p pindata.Pin) string {
-	n := fmt.Sprintf("%d", p.GPIO)
-	if !p.IsGPIO || strings.HasSuffix(p.Label, n) {
-		return p.Label
-	}
-	return p.Label + "/" + n
-}
-
-// formatPinLabel creates a concise label for a pin (non-GPIO or default).
-// Only functions wired to this pin are listed; matrix-routed functions
-// (ESP32) are available on nearly every pin, so listing them adds noise.
-func formatPinLabel(p pindata.Pin) string {
-	if p.IsGround {
-		return "GND"
-	}
-	if p.IsPower || p.IsSpecial || !p.IsGPIO {
-		return p.Label
-	}
-	var funcs []string
-	for _, f := range p.Functions {
-		if f.Category != "GPIO" && f.Category != "PIO" && !f.Routed {
-			funcs = append(funcs, f.Name)
-		}
-	}
-	if len(funcs) > 3 {
-		funcs = funcs[:3]
-	}
-	if len(funcs) > 0 {
-		return fmt.Sprintf("%s (%s)", pinName(p), strings.Join(funcs, ", "))
-	}
-	return pinName(p)
-}
-
-// askAI sends a question through the chat panel so the user sees both the
-// question and the response (or error) in the conversation history.
-func askAI(question string) {
-	spec := currentSpec()
-	fullQ := fmt.Sprintf("[Board: %s] %s", spec.Name, question)
-	chatPanel.SendMessage(fullQ)
-}
-
-// categoryToColor converts a peripheral category name to a color.
-func categoryToColor(cat string) color.NRGBA {
-	hex := pindata.CategoryColor(cat)
-	return color.NRGBA{
-		R: uint8((hex >> 16) & 0xFF),
-		G: uint8((hex >> 8) & 0xFF),
-		B: uint8(hex & 0xFF),
-		A: 255,
-	}
-}
-
-// pinHoverDetail shows information about the pin currently under the cursor.
-// Uses ViewFunc so it reads currentHoverPin during layout (after diagram sets it).
-func pinHoverDetail() ui.View {
-	return ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-		hp := currentHoverPin
-		matTh := materialTheme(th)
-		fg := th.Palette.OnBackground
-
-		// Always render exactly 3 lines to avoid layout jumps.
-		line1 := "Hover over a pin to see details."
-		line2 := " " // non-empty placeholders reserve the height
-		line3 := " "
-		line3Color := fg
-
-		if hp != nil {
-			p := *hp
-			spec := currentSpec()
-			sel := selections.Get()
-
-			// Line 1: pin identity + status
-			label := p.Label
-			if p.IsGPIO {
-				label = fmt.Sprintf("%s — %s (pin %d)", spec.GPIOName(p.GPIO), p.Label, p.PhysicalPin)
-			}
-			var status string
-			if !p.IsGPIO {
-				switch {
-				case p.IsPower:
-					status = "Power pin"
-				case p.IsGround:
-					status = "Ground pin"
-				default:
-					status = "Special pin (not user-selectable)"
-				}
-			} else if fn, ok := sel[p.GPIO]; ok {
-				status = fmt.Sprintf("Assigned: %s (%s)", fn.Name, fn.Category)
-			} else {
-				status = "Available — select a peripheral function, then click to assign"
-			}
-			line1 = label + " — " + status
-
-			// Line 2: functions wired to this pin, then what the GPIO
-			// matrix can route here (summarised by category).
-			var fixed, routedCats []string
-			seenCat := map[string]bool{}
-			for _, f := range p.Functions {
-				if f.Routed {
-					if !seenCat[f.Category] {
-						seenCat[f.Category] = true
-						routedCats = append(routedCats, f.Category)
-					}
-				} else if f.Category != "GPIO" {
-					fixed = append(fixed, f.Name)
-				}
-			}
-			var parts []string
-			if len(fixed) > 0 {
-				parts = append(parts, "Functions: "+strings.Join(fixed, ", "))
-			}
-			if len(routedCats) > 0 {
-				parts = append(parts, "Via GPIO matrix: "+strings.Join(routedCats, ", "))
-			}
-			if len(parts) > 0 {
-				line2 = strings.Join(parts, "   ·   ")
-			}
-
-			// Line 3: warnings first (in the caution colour), then
-			// ADC-only caveats, else notes.
-			switch {
-			case len(p.Warnings) > 0:
-				line3 = "Caution: " + strings.Join(append(append([]string{}, p.Warnings...), p.ADCWarnings...), "  ")
-				line3Color = cautionColor
-			case len(p.ADCWarnings) > 0:
-				line3 = "If used for ADC: " + strings.Join(p.ADCWarnings, "  ")
-				line3Color = cautionColor
-			case len(p.Notes) > 0:
-				line3 = strings.Join(p.Notes, "  ")
-			}
-		}
-
-		caption := func(s string, c color.NRGBA) layout.Widget {
-			return func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Caption(matTh, s)
-				lbl.Color = c
-				lbl.MaxLines = 2
-				return lbl.Layout(gtx)
-			}
-		}
-		// Reserve a fixed height (title + up to 3 caption lines) so the
-		// diagram below doesn't jump when a long warning wraps.
-		dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(matTh, line1)
-				lbl.Font.Weight = font.Bold
-				lbl.Color = fg
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(caption(line2, fg)),
-			layout.Rigid(caption(line3, line3Color)),
-		)
-		dims.Size.Y = max(dims.Size.Y, gtx.Dp(66))
-		return dims
-	})
-}
-
-// legendView shows the color key for pin types.
-func legendView() ui.View {
-	return ui.HStack(
-		ui.Badge("GPIO").Success(), ui.Text("User GPIO"),
-		ui.FixedSpacer(12, 0),
-		ui.Badge("GND").Secondary(), ui.Text("Ground"),
-		ui.FixedSpacer(12, 0),
-		ui.Badge("PWR").Danger(), ui.Text("Power"),
-		ui.FixedSpacer(12, 0),
-		ui.Badge("SPC").Warning(), ui.Text("Special"),
-		ui.FixedSpacer(12, 0),
-		ui.Text("Orange label = pin has a caveat (hover for details)").Caption().Color(cautionColor),
-	).Spacing(4)
-}
-
-// layoutChipDiagram renders a QFN-style package with interactive,
-// colored pin rectangles on all 4 sides of a central body.
-// Each pin shows its GPIO number and changes color based on selection state.
-func layoutChipDiagram(gtx layout.Context, th *theme.Theme, pins []pindata.Pin) layout.Dimensions {
-	spec := currentSpec()
-	n := len(pins)
-
-	// Dynamic pin sizing — narrower pins for high pin counts.
-	pinThick := gtx.Dp(24)
-	pinLen := gtx.Dp(36)
-	if n > 40 {
-		pinThick = gtx.Dp(20)
-		pinLen = gtx.Dp(32)
-	}
-
-	// Distribute GPIOs to 4 sides of the QFN package.
-	topN, rightN, bottomN, leftN := chipSides(n)
-
-	// Body size derived from the longest side.
-	bodyW := intMax(topN, bottomN) * pinThick
-	bodyH := intMax(leftN, rightN) * pinThick
-	totalW := pinLen + bodyW + pinLen
-	totalH := pinLen + bodyH + pinLen
-
-	matTh := materialTheme(th)
-	borderColor := color.NRGBA{R: 25, G: 25, B: 25, A: 255}
-	bodyColor := color.NRGBA{R: 45, G: 45, B: 45, A: 255}
-
-	// ── Body ─────────────────────────────────────────────────────────
-	{
-		off := op.Offset(image.Pt(pinLen, pinLen)).Push(gtx.Ops)
-		r := clip.Rect(image.Rect(0, 0, bodyW, bodyH)).Push(gtx.Ops)
-		paint.ColorOp{Color: bodyColor}.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		r.Pop()
-
-		// Chip name
-		cgtx := gtx
-		cgtx.Constraints = layout.Exact(image.Pt(bodyW, bodyH))
-		chipLbl := material.H6(matTh, spec.Chip)
-		chipLbl.Color = color.NRGBA{R: 170, G: 170, B: 170, A: 255}
-		chipLbl.Alignment = text.Middle
-		lOff := op.Offset(image.Pt(0, bodyH/2-gtx.Dp(18))).Push(gtx.Ops)
-		chipLbl.Layout(cgtx)
-		lOff.Pop()
-
-		// Package name
-		pkgLbl := material.Body2(matTh, chipPackageName(spec.Board))
-		pkgLbl.Color = color.NRGBA{R: 120, G: 120, B: 120, A: 255}
-		pkgLbl.Alignment = text.Middle
-		pOff := op.Offset(image.Pt(0, bodyH/2+gtx.Dp(4))).Push(gtx.Ops)
-		pkgLbl.Layout(cgtx)
-		pOff.Pop()
-
-		off.Pop()
-	}
-
-	// ── Pin 1 marker (dot on body corner) ────────────────────────────
-	{
-		dotR := gtx.Dp(4)
-		cx := pinLen + gtx.Dp(10)
-		cy := pinLen + gtx.Dp(10)
-		r := clip.Ellipse(image.Rect(cx-dotR, cy-dotR, cx+dotR, cy+dotR)).Push(gtx.Ops)
-		paint.ColorOp{Color: color.NRGBA{R: 200, G: 200, B: 200, A: 180}}.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		r.Pop()
-	}
-
-	// ── Slice pins for each side ─────────────────────────────────────
-	idx := 0
-	topPins := pins[idx : idx+topN]
-	idx += topN
-	rightPins := pins[idx : idx+rightN]
-	idx += rightN
-	bottomPins := pins[idx : idx+bottomN]
-	idx += bottomN
-	leftPins := pins[idx:]
-
-	// Centering offsets for sides with fewer pins than the body dimension.
-	topOff := (bodyW - topN*pinThick) / 2
-	bottomOff := (bodyW - bottomN*pinThick) / 2
-	rightOff := (bodyH - rightN*pinThick) / 2
-	leftOff := (bodyH - leftN*pinThick) / 2
-
-	// ── Top pins (left → right) ──────────────────────────────────────
-	for i, p := range topPins {
-		x := pinLen + topOff + i*pinThick
-		drawChipPin(gtx, matTh, p, x, 0, pinThick, pinLen, borderColor)
-	}
-
-	// ── Right pins (top → bottom) ────────────────────────────────────
-	for i, p := range rightPins {
-		x := pinLen + bodyW
-		y := pinLen + rightOff + i*pinThick
-		drawChipPin(gtx, matTh, p, x, y, pinLen, pinThick, borderColor)
-	}
-
-	// ── Bottom pins (right → left, reversed for QFN convention) ──────
-	for i, p := range bottomPins {
-		x := pinLen + bottomOff + (bottomN-1-i)*pinThick
-		y := pinLen + bodyH
-		drawChipPin(gtx, matTh, p, x, y, pinThick, pinLen, borderColor)
-	}
-
-	// ── Left pins (bottom → top, reversed for QFN convention) ────────
-	for i, p := range leftPins {
-		y := pinLen + leftOff + (leftN-1-i)*pinThick
-		drawChipPin(gtx, matTh, p, 0, y, pinLen, pinThick, borderColor)
-	}
-
-	return layout.Dimensions{Size: image.Pt(totalW, totalH)}
-}
-
-// drawChipPin renders a single QFN pin rectangle.
-// GPIO pins are clickable with state-dependent coloring.
-// Non-GPIO pins (power, ground, special) are static colored blocks.
-func drawChipPin(gtx layout.Context, matTh *material.Theme, p pindata.Pin, x, y, w, h int, border color.NRGBA) {
-	physIdx := p.PhysicalPin - 1
-	bg := chipPinBgColor(p)
-
-	offStack := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-	cgtx := gtx
-	cgtx.Constraints = layout.Exact(image.Pt(w, h))
-
-	drawPinRect := func(gtx layout.Context) layout.Dimensions {
-		// Border (1px dark outline)
-		bStack := clip.Rect(image.Rect(0, 0, w, h)).Push(gtx.Ops)
-		paint.ColorOp{Color: border}.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		bStack.Pop()
-
-		// Fill
-		fStack := clip.Rect(image.Rect(1, 1, w-1, h-1)).Push(gtx.Ops)
-		paint.ColorOp{Color: bg}.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		fStack.Pop()
-
-		// Label
-		label := chipPinLabel(p)
-		lbl := material.Body2(matTh, label)
-		lbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-		lbl.Alignment = text.Middle
-		lbl.Font.Weight = font.Bold
-		lbl.MaxLines = 1
-		lbl.TextSize = unit.Sp(9)
-
-		textH := gtx.Sp(lbl.TextSize)
-		yOff := (h - textH) / 2
-		if yOff < 0 {
-			yOff = 0
-		}
-		tStack := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
-		lbl.Layout(gtx)
-		tStack.Pop()
-
-		return layout.Dimensions{Size: image.Pt(w, h)}
-	}
-
-	if p.IsGPIO {
-		for pinClickables[physIdx].Clicked(cgtx) {
-			handlePinClick(p)
-		}
-	}
-	// All pins (GPIO and non-GPIO) use a Clickable for hover detection.
-	pinClickables[physIdx].Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-		return drawPinRect(gtx)
-	})
-	if pinClickables[physIdx].Hovered() {
-		setHoverPin(gtx, p)
-	}
-
-	offStack.Pop()
-}
-
-// chipPinLabel returns the text shown on a QFN pin rectangle.
-// GPIO pins show their GPIO number; non-GPIO pins show a short abbreviation.
-func chipPinLabel(p pindata.Pin) string {
-	if p.IsGPIO {
-		return fmt.Sprintf("%d", p.GPIO)
-	}
-	if p.IsGround {
-		return "G"
-	}
-	// Power/special: use first 2 chars of the label
-	if len(p.Label) > 2 {
-		return p.Label[:2]
-	}
-	return p.Label
-}
-
-// chipPinBgColor returns the background color for a QFN pin rectangle.
-func chipPinBgColor(p pindata.Pin) color.NRGBA {
-	// Non-GPIO pins: fixed colors by type.
-	if !p.IsGPIO {
-		if p.IsPower {
-			return color.NRGBA{R: 140, G: 30, B: 30, A: 255} // dark red
-		}
-		if p.IsGround {
-			return color.NRGBA{R: 60, G: 60, B: 60, A: 255} // dark gray
-		}
-		// Special
-		return color.NRGBA{R: 160, G: 120, B: 20, A: 255} // amber
-	}
-
-	// GPIO pins: colored by selection state.
-	sel := selections.Get()
-	activeFn := selectedPeriphFunc.Get()
-
-	// Assigned → category color.
-	if fn, ok := sel[p.GPIO]; ok {
-		hex := pindata.CategoryColor(fn.Category)
-		return color.NRGBA{
-			R: uint8((hex >> 16) & 0xFF),
-			G: uint8((hex >> 8) & 0xFF),
-			B: uint8(hex & 0xFF),
-			A: 255,
-		}
-	}
-
-	// Selection mode → cyan for eligible, dimmed for ineligible.
-	if activeFn != "" {
-		for _, f := range p.Functions {
-			if f.Name == activeFn {
-				return color.NRGBA{R: 0, G: 190, B: 230, A: 255}
-			}
-		}
-		return color.NRGBA{R: 50, G: 50, B: 50, A: 255}
-	}
-
-	// Default GPIO.
-	return color.NRGBA{R: 96, G: 125, B: 139, A: 255}
-}
-
-// chipSides returns the number of pins per side for a QFN package.
-func chipSides(n int) (top, right, bottom, left int) {
-	perSide := n / 4
-	return perSide, perSide, perSide, perSide
-}
-
-func chipPackageName(b pindata.Board) string {
-	switch b {
-	case pindata.RP2040Chip:
-		return "QFN-56"
-	case pindata.RP2350AChip:
-		return "QFN-60"
-	case pindata.RP2350BChip:
-		return "QFN-80"
-	default:
-		return ""
-	}
-}
-
-func intMax(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
+	return fmt.Sprintf("%d×", n)
 }
