@@ -27,7 +27,8 @@ func parseSuggestions(text string) []pinSuggestion {
 	seen := map[int]bool{}
 
 	// Pattern 1: Structured format "PIN: GP0 -> SPI0 RX"
-	structured := regexp.MustCompile(`(?i)PIN:\s*GP(\d+)\s*[-=~>]+\s*(.+)`)
+	// Accept every family's naming: GP4 (RP), GPIO4 / IO4 (ESP32), pin 4 (Teensy).
+	structured := regexp.MustCompile(`(?i)PIN:\s*(?:GPIO|GP|IO|pin\s*|D)?(\d+)\s*[-=~>]+\s*(.+)`)
 	for _, m := range structured.FindAllStringSubmatch(text, -1) {
 		gpio, _ := strconv.Atoi(m[1])
 		fn := strings.TrimSpace(m[2])
@@ -42,7 +43,7 @@ func parseSuggestions(text string) []pinSuggestion {
 	}
 
 	// Pattern 2: Fallback — "GP0 for/as/: SPI0 RX" or "GP0 → SPI0 RX"
-	fallback := regexp.MustCompile(`GP(\d+)\s*(?:for|as|:|->|→)\s+([A-Z][A-Z0-9]*\s+[A-Z][A-Za-z0-9]*)`)
+	fallback := regexp.MustCompile(`\b(?:GPIO|GP|IO)(\d+)\s*(?:for|as|:|->|→)\s+([A-Z][A-Z0-9]*\s+[A-Z][A-Za-z0-9]*)`)
 	for _, m := range fallback.FindAllStringSubmatch(text, -1) {
 		gpio, _ := strconv.Atoi(m[1])
 		fn := strings.TrimSpace(m[2])
@@ -105,7 +106,7 @@ func applySuggestions() string {
 						}
 					}
 					updated[s.GPIO] = fn
-					applied = append(applied, fmt.Sprintf("GP%d -> %s", s.GPIO, fn.Name))
+					applied = append(applied, fmt.Sprintf("%s -> %s", spec.GPIOName(s.GPIO), fn.Name))
 					matched = true
 					break
 				}
@@ -113,7 +114,7 @@ func applySuggestions() string {
 			break
 		}
 		if !matched {
-			skipped = append(skipped, fmt.Sprintf("GP%d -> %s", s.GPIO, s.Function))
+			skipped = append(skipped, fmt.Sprintf("%s -> %s", spec.GPIOName(s.GPIO), s.Function))
 		}
 	}
 

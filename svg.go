@@ -43,8 +43,10 @@ var chipImages map[pindata.Board]image.Image
 func loadAllSVGs() {
 	boardImg := rasterizeSVG("assets/pico.svg", true)
 	chipImages = map[pindata.Board]image.Image{
-		pindata.Pico:  boardImg,
-		pindata.Pico2: boardImg,
+		pindata.Pico:   boardImg,
+		pindata.PicoW:  boardImg,
+		pindata.Pico2:  boardImg,
+		pindata.Pico2W: boardImg,
 	}
 }
 

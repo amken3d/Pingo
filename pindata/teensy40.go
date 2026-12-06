@@ -1,5 +1,35 @@
 package pindata
 
+// teensy40Spec describes the PJRC Teensy 4.0.
+//
+// Pins 0-23 sit on the two 14-pin edge headers; pins 24-33 and the
+// power/program pads are solder pads on the underside.
+func teensy40Spec() BoardSpec {
+	pins := buildTeensy40Pins()
+	for i := range pins {
+		p := &pins[i]
+		if p.IsGPIO && p.GPIO == 13 {
+			p.Notes = append(p.Notes, "Onboard orange LED (LED_BUILTIN).")
+		}
+		if p.IsGPIO && p.GPIO >= 24 {
+			p.Notes = append(p.Notes, "Bottom solder pad, not on the edge headers.")
+		}
+		if p.IsGPIO {
+			p.Notes = append(p.Notes, "3.3V only: not 5V tolerant.")
+		}
+	}
+	return BoardSpec{
+		Board: Teensy40, Family: FamilyTeensy,
+		Name: "PJRC Teensy 4.0", ShortName: "Teensy 4.0", Chip: "NXP i.MX RT1062",
+		FlashKB: 2048, RAMKB: 1024, CPUCores: 1, CPUArch: "ARM Cortex-M7",
+		MaxClockMHz: 600, PWMChannels: 31, USBSupport: true,
+		Pins:   pins,
+		Layout: LayoutRows, HeaderPins: 28,
+		BoardWMM: 17.8, BoardLMM: 35.6, FirstPinMM: 1.27, TopEdge: "USB",
+		SpecLine: "7 Serial  |  3 SPI  |  3 I2C  |  3 CAN (1 CAN FD)  |  31 PWM pins",
+	}
+}
+
 // buildTeensy40Pins constructs the Teensy 4.0 pin list.
 //
 // Teensy 4.0 (NXP i.MX RT1062) physical layout (top view, USB at top):
@@ -24,7 +54,7 @@ func buildTeensy40Pins() []Pin {
 		if isTX {
 			dir = "TX"
 		}
-		return Function{Name: "Serial" + itoa(port) + " " + dir, Category: "Serial"}
+		return Function{Name: "Serial" + itoa(port) + " " + dir, Category: "UART"}
 	}
 
 	spi := func(bus int, role string) Function {

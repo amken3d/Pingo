@@ -2,16 +2,20 @@
 
 ![Screenshot.png](assets/Screenshot.png)
 
-A Raspberry Pi Pico / Pico 2 pin selector desktop application built with [ImmyGo](https://github.com/amken3d/immygo) — designed to showcase the framework's capabilities while being a genuinely useful hardware development tool.
+A microcontroller pin selector for Raspberry Pi Pico, Teensy and ESP32 boards — a desktop application built with [ImmyGo](https://github.com/amken3d/immygo) — designed to showcase the framework's capabilities while being a genuinely useful hardware development tool.
 
 ## Features
 
-- **Interactive Pinout Viewer** — Visual SVG-rendered board diagram with the full 40-pin header
+- **Multiple Chip Families** — Raspberry Pi (Pico, Pico W, Pico 2, Pico 2 W and bare RP2040/RP2350A/RP2350B), PJRC Teensy 4.0, and Espressif ESP32-DevKitC, ESP32-S3-DevKitC-1, ESP32-C3-DevKitM-1 and ESP32-C6-DevKitC-1
+- **Interactive Pinout Viewer** — The Pico uses its SVG artwork; every other dev board is drawn in code from its dimensions, with labels aligned to each pin
+- **GPIO Matrix Aware** — On ESP32, UART/SPI/I2C/PWM/CAN can go on almost any pin: Pingo highlights the dedicated IO_MUX pin and marks the rest "via GPIO matrix"
+- **Pin Cautions** — Strapping pins, input-only pins, flash/PSRAM pins, USB and console pins, and ADC2-vs-Wi-Fi are flagged in orange, explained on hover and listed on My Pins
 - **Bare Chip Support** — Dynamic QFN package rendering for RP2040 (QFN-56), RP2350A (QFN-60), and RP2350B (QFN-80) with all physical pins visible
 - **Pin Hover Details** — Hover over any pin (GPIO, power, ground, or special) to see its identity, assignment status, and available functions
 - **Pin Selector** — Browse and assign GPIO functions (SPI, I2C, UART, PWM, ADC, PIO) with category filtering
 - **Conflict Detection** — Automatically flags when selected peripherals share the same GPIO
-- **Board / Chip Switching** — Dropdown selector to switch between Pico, Pico 2, RP2040, RP2350A, and RP2350B instantly
+- **Board / Chip Switching** — Dropdown selector to switch between all 12 boards and chips instantly
+- **Export** — C/C++ header, TinyGo, MicroPython, CSV and Arduino for every board, plus ESP-IDF for ESP32 boards
 - **AI Assistant** — Built-in chat for pin selection advice, powered by multiple LLM backends (Ollama, Anthropic Claude, Yzma local GGUF)
 - **Dark/Light Themes** — Runtime theme switching with ImmyGo's reactive theme system
 - **Persistent Settings** — AI provider config saved to `~/.config/pingo/settings.json`
@@ -21,6 +25,16 @@ A Raspberry Pi Pico / Pico 2 pin selector desktop application built with [ImmyGo
 ![RP2.png](assets/RP2.png)
 
 Select a bare chip variant (RP2040, RP2350A, RP2350B) from the dropdown to see its QFN package rendered dynamically with all physical pins — GPIO, power, ground, and special pins like QSPI, USB, and SWD. Hover over any pin for details, click GPIO pins to assign peripheral functions.
+
+### Supported Boards
+
+| Family | Boards | Notes |
+|---|---|---|
+| Raspberry Pi | Pico, Pico W, Pico 2, Pico 2 W, RP2040, RP2350A, RP2350B | Fixed function per pin; PIO; PWM slice sharing |
+| PJRC Teensy | Teensy 4.0 | Arduino pin numbers; bottom pads listed under the board |
+| Espressif | ESP32-DevKitC V4, ESP32-S3-DevKitC-1, ESP32-C3-DevKitM-1, ESP32-C6-DevKitC-1 | GPIO matrix, IO_MUX, strapping/input-only/flash/USB caveats |
+
+The ESP32 pin tables were entered by hand from Espressif's DevKit user guides and datasheets (`pindata/esp32.go`). Check the official pinout before committing to hardware.
 
 ## How ImmyGo Is Used
 
@@ -132,7 +146,11 @@ Building Pingo surfaced several practical insights for working with ImmyGo and G
 
 10. **Settings persistence needs care with secrets.** Non-secret config (provider, model, temperature) is saved to `~/.config/pingo/settings.json`. API keys are *never* written to disk — they're held in memory for the session or read from environment variables.
 
-11. **Reserve fixed space for dynamic content.** The hover detail panel always renders exactly 2 lines regardless of content, using a space placeholder when empty. This prevents layout jumps when hovering between pins with different amounts of information.
+11. **Reserve fixed space for dynamic content.** The hover detail panel always reserves room for a title and three caption lines, using space placeholders when empty. This prevents layout jumps when hovering between pins with different amounts of information.
+
+12. **Redraw on demand (ImmyGo v0.1.7+).** ImmyGo only draws a frame for input, `State` changes, `ui.Post` or an invalidate. Anything a goroutine changes in a plain variable needs `ui.Post`; a view that reads a value set later in the same frame (the hover panel) must request one more frame with `gtx.Execute(op.InvalidateCmd{})`.
+
+13. **Model the hardware, not one board.** Supporting a second family forced a `pindata.Family` layer (GPIO naming, AI rules), a `Layout` + millimetre dimensions per board instead of constants measured from one SVG, and a `Routed` flag for functions that reach a pin through a GPIO matrix. Adding a board is now a pin table, not UI code.
 
 ## Getting Started
 
@@ -208,13 +226,19 @@ main.go              App entry point, ui.Run, theme, window options
 state.go             Reactive state, AI engine, persistent widgets, board switching
 layout.go            Main layout: AppBar, SideNav, page routing
 page_pinout.go       Pinout viewer, QFN chip diagram, pin selector, hover details, AI chat
+board_render.go      Draws any two-header dev board from its dimensions (ViewFunc + Gio ops)
+chat_view.go         Chat panel with selectable text
+export.go            C, TinyGo, MicroPython, CSV, Arduino and ESP-IDF exports
 page_mypins.go       Selected pins summary with conflict detection
 page_settings.go     AI provider & app settings
 svg.go               Embedding & rasterizing SVG assets
 config.go            Settings persistence
 pindata/
-  pindata.go         Board specs, pin definitions, categories, conflict detection
+  pindata.go         Board registry, pin/board types, Pico header, conflict detection
+  family.go          Chip families (GPIO naming, AI rules), header layouts, categories
   rp_chips.go        Full QFN pinouts for RP2040, RP2350A, RP2350B with algorithmic peripheral mapping
+  teensy40.go        Teensy 4.0 pinout
+  esp32.go           ESP32 / -S3 / -C3 / -C6 DevKits: GPIO matrix, IO_MUX, ADC/touch/DAC, caveats
 assets/
   pico.svg           Pico/Pico 2 board SVG (from tinygo-org/playground)
   qfn56/60/80.svg    QFN package reference SVGs

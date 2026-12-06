@@ -32,6 +32,7 @@ func myPinsPage() ui.View {
 	}
 
 	gpios := sortedGPIOs(sel)
+	spec := currentSpec()
 
 	// Conflict and PWM sharing checks.
 	conflicts := pindata.CheckConflicts(sel)
@@ -40,7 +41,7 @@ func myPinsPage() ui.View {
 	var sections []ui.View
 	sections = append(sections,
 		ui.Text("My Selected Pins").Headline(),
-		ui.Text(fmt.Sprintf("%d pins selected for your project.", len(sel))).Caption(),
+		ui.Text(fmt.Sprintf("%d %s selected for your project.", len(sel), plural(len(sel), "pin", "pins"))).Caption(),
 		ui.Divider(),
 	)
 
@@ -52,7 +53,7 @@ func myPinsPage() ui.View {
 		sections = append(sections,
 			ui.HStack(
 				ui.Badge(fn.Category),
-				ui.Text(fmt.Sprintf("GP%d", g)).Bold(),
+				ui.Text(spec.GPIOName(g)).Bold(),
 				ui.Text(fn.Name).Caption(),
 				ui.Flex(1, ui.Style(
 					pinNameEditor(g),
@@ -71,8 +72,8 @@ func myPinsPage() ui.View {
 			sections = append(sections,
 				ui.HStack(
 					ui.Icon(widget.IconWarning),
-					ui.Text(fmt.Sprintf("GP%d: %s conflicts with %s",
-						c.GPIO, c.Function1.Name, c.Function2.Name)).Bold(),
+					ui.Text(fmt.Sprintf("%s: %s conflicts with %s",
+						spec.GPIOName(c.GPIO), c.Function1.Name, c.Function2.Name)).Bold(),
 				).Spacing(8),
 			)
 		}
@@ -92,6 +93,24 @@ func myPinsPage() ui.View {
 		sections = append(sections, ui.Divider())
 	}
 
+	// Per-pin caveats (strapping pins, input-only, Wi-Fi vs ADC2...).
+	var cautions []ui.View
+	for _, gp := range gpios {
+		if p, ok := spec.PinForGPIO(gp); ok {
+			for _, w := range p.CautionsFor(sel[gp]) {
+				cautions = append(cautions, ui.HStack(
+					ui.Icon(widget.IconWarning),
+					ui.Text(spec.GPIOName(gp)+" ("+sel[gp].Name+"): "+w).Caption(),
+				).Spacing(8))
+			}
+		}
+	}
+	if len(cautions) > 0 {
+		sections = append(sections, ui.Text("Pin Cautions").Title())
+		sections = append(sections, cautions...)
+		sections = append(sections, ui.Divider())
+	}
+
 	// ── Export section ───────────────────────────────────────────────
 	status := exportStatus.Get()
 	var statusView ui.View
@@ -101,27 +120,39 @@ func myPinsPage() ui.View {
 		statusView = ui.Text("Choose a format to export your pin configuration.").Caption()
 	}
 
+	exportBtns := []ui.View{
+		ui.Button("C/C++ Header").OnClick(func() {
+			names := customNames.Get()
+			saveExport("pingo_pins.h", "C/C++ Header", "*.h", exportCHeader(sel, names))
+		}),
+		ui.Button("TinyGo").OnClick(func() {
+			names := customNames.Get()
+			saveExport("pingo_pins.go", "Go Source", "*.go", exportTinyGo(sel, names))
+		}),
+		ui.Button("MicroPython").OnClick(func() {
+			names := customNames.Get()
+			saveExport("pingo_pins.py", "Python", "*.py", exportMicroPython(sel, names))
+		}),
+		ui.Button("CSV").OnClick(func() {
+			names := customNames.Get()
+			saveExport("pingo_pins.csv", "CSV", "*.csv", exportCSV(sel, names))
+		}),
+		ui.Button("Arduino").OnClick(func() {
+			names := customNames.Get()
+			saveExport("pingo_pins.h", "Arduino Header", "*.h", exportArduino(sel, names))
+		}),
+	}
+	if spec.Family == pindata.FamilyESP32 {
+		exportBtns = append(exportBtns, ui.Button("ESP-IDF").OnClick(func() {
+			names := customNames.Get()
+			saveExport("pingo_pins.h", "ESP-IDF Header", "*.h", exportESPIDF(sel, names))
+		}))
+	}
+
 	sections = append(sections,
 		ui.Text("Export Pin Configuration").Title(),
 		statusView,
-		ui.HStack(
-			ui.Button("C/C++ Header").OnClick(func() {
-				names := customNames.Get()
-				saveExport("pingo_pins.h", "C/C++ Header", "*.h", exportCHeader(sel, names))
-			}),
-			ui.Button("TinyGo").OnClick(func() {
-				names := customNames.Get()
-				saveExport("pingo_pins.go", "Go Source", "*.go", exportTinyGo(sel, names))
-			}),
-			ui.Button("MicroPython").OnClick(func() {
-				names := customNames.Get()
-				saveExport("pingo_pins.py", "Python", "*.py", exportMicroPython(sel, names))
-			}),
-			ui.Button("CSV").OnClick(func() {
-				names := customNames.Get()
-				saveExport("pingo_pins.csv", "CSV", "*.csv", exportCSV(sel, names))
-			}),
-		).Spacing(8),
+		ui.HStack(exportBtns...).Spacing(8),
 		ui.Divider(),
 		ui.Button("Clear All").OnClick(func() {
 			clearAllSelections()
@@ -202,7 +233,7 @@ func checkPWMSharing(sel map[int]pindata.Function) []string {
 		if len(gpios) > 1 {
 			labels := make([]string, len(gpios))
 			for i, g := range gpios {
-				labels[i] = fmt.Sprintf("GP%d", g)
+				labels[i] = currentSpec().GPIOName(g)
 			}
 			warnings = append(warnings,
 				fmt.Sprintf("PWM%d%s is shared by %s — they will output the same signal.",
@@ -210,4 +241,11 @@ func checkPWMSharing(sel map[int]pindata.Function) []string {
 		}
 	}
 	return warnings
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
