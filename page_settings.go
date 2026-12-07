@@ -12,10 +12,17 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/amken3d/immygo/ai"
 	"github.com/amken3d/immygo/ui"
 )
+
+// settingsFieldWidth is the width of the text fields on this page.
+// Since ImmyGo v0.1.7, text fields default to a fixed 200dp
+// (widget.DefaultTextFieldWidth) instead of growing to fit their
+// placeholder, so we size them explicitly with Style(...).Width().
+const settingsFieldWidth = 420
 
 // Persistent settings widgets — must live at package level.
 var (
@@ -66,65 +73,63 @@ func loadSettingsIntoUI() {
 }
 
 func settingsPage() ui.View {
+	t := curTheme()
 	temp := aiTemperature.Get()
 
-	envKeySet := os.Getenv("ANTHROPIC_API_KEY") != ""
-	keyCaption := "In-memory only — never saved to disk. Leave blank to use ANTHROPIC_API_KEY env var."
-	if envKeySet {
-		keyCaption = "ANTHROPIC_API_KEY env var is set. Override below for this session only (not saved)."
+	keyCaption := "Kept in memory only, never saved to disk. Leave blank to use the ANTHROPIC_API_KEY environment variable."
+	if os.Getenv("ANTHROPIC_API_KEY") != "" {
+		keyCaption = "ANTHROPIC_API_KEY is set in the environment. A key entered here overrides it for this session only."
 	}
 
-	return ui.ScrollPersistent(settingsScrollList, ui.VStack(
-		ui.Text("Settings").Headline(),
-		ui.Divider(),
+	field := func(label, help string, input ui.View) ui.View {
+		return ui.VStack(
+			ui.Text(label).Bold(),
+			ui.Text(help).Small().Color(mutedText(t)),
+			ui.FixedSpacer(0, 6),
+			input,
+		).Spacing(2)
+	}
+	section := func(title, desc string, fields ...ui.View) ui.View {
+		views := []ui.View{ui.Text(title).Subtitle(), ui.Text(desc).Small().Color(mutedText(t)), ui.FixedSpacer(0, 10)}
+		for i, f := range fields {
+			if i > 0 {
+				views = append(views, ui.FixedSpacer(0, 14))
+			}
+			views = append(views, f)
+		}
+		return card(t, ui.VStack(views...).Spacing(2))
+	}
 
-		// AI Provider
-		ui.Text("AI Provider").Title(),
-		ui.Text("Select the LLM backend. 'auto' detects available providers.").Caption(),
-		providerDropdown,
+	status := aiStatus.Get()
+	statusView := chip(cautionColor(t), "Loading…")
+	switch {
+	case strings.HasPrefix(status, "ready:"):
+		statusView = chip(t.Palette.Success, "Connected: "+strings.TrimSpace(strings.TrimPrefix(status, "ready:")))
+	case strings.HasPrefix(status, "error:"):
+		statusView = chip(t.Palette.Error, strings.TrimSpace(strings.TrimPrefix(status, "error:")))
+	}
 
-		ui.Divider(),
+	header := ui.VStack(
+		overline(t, "PREFERENCES"),
+		ui.HStack(ui.Text("Settings").Headline(), ui.Spacer(), statusView).Center(),
+		ui.Text("Choose how the AI assistant runs. Saved to ~/.config/pingo/settings.json (API keys never are).").Color(mutedText(t)),
+	).Spacing(2)
 
-		// Model
-		ui.Text("Model").Title(),
-		ui.Text("Model name for Ollama or Anthropic (e.g. qwen2.5-coder, claude-sonnet-4-20250514).").Caption(),
-		modelInput,
-
-		ui.Divider(),
-
-		// Ollama Host
-		ui.Text("Ollama Host").Title(),
-		ui.Text("API base URL for Ollama server.").Caption(),
-		ollamaHostInput,
-
-		ui.Divider(),
-
-		// API Key
-		ui.Text("Anthropic API Key").Title(),
-		ui.Text(keyCaption).Caption(),
-		apiKeyInput,
-
-		ui.Divider(),
-
-		// Temperature
-		ui.Text("Temperature").Title(),
-		ui.Text(fmt.Sprintf("Controls randomness: 0.0 = deterministic, 1.0 = creative. Current: %.2f", temp)).Caption(),
-		temperatureSlider,
-
-		ui.Divider(),
-
-		// Max Tokens
-		ui.Text("Max Tokens").Title(),
-		ui.Text("Maximum tokens per AI response.").Caption(),
-		maxTokensInput,
-
-		ui.Divider(),
-
-		// Apply button
-		ui.Button("Apply & Reinitialize AI").OnClick(func() {
-			applyAISettings()
-		}),
-	).Spacing(8))
+	return page(t, settingsScrollList, header,
+		section("AI provider", "Pingo detects local and cloud models automatically, or you can pick one.",
+			field("Provider", "\"auto\" tries Yzma (local GGUF), Ollama, then Anthropic.", ui.Style(providerDropdown).Width(settingsFieldWidth)),
+			field("Model", "Model name for Ollama or Anthropic, e.g. qwen2.5-coder or claude-sonnet-5-5.", ui.Style(modelInput).Width(settingsFieldWidth)),
+			field("Ollama host", "Base URL of the Ollama server.", ui.Style(ollamaHostInput).Width(settingsFieldWidth)),
+		),
+		section("Credentials", "Only needed for the Anthropic provider.",
+			field("Anthropic API key", keyCaption, ui.Style(apiKeyInput).Width(settingsFieldWidth)),
+		),
+		section("Generation", "Trade creativity for consistency, and cap reply length.",
+			field("Temperature", fmt.Sprintf("0 = deterministic, 1 = creative. Current: %.2f", temp), ui.Style(temperatureSlider).Width(settingsFieldWidth)),
+			field("Max tokens", "Maximum tokens per AI response (default 256).", ui.Style(maxTokensInput).Width(settingsFieldWidth)),
+		),
+		ui.HStack(ui.Spacer(), ui.Button("Apply & restart AI").OnClick(applyAISettings)),
+	)
 }
 
 func applyAISettings() {

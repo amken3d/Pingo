@@ -1,5 +1,5 @@
 // ┌──────────────────────────────────────────────────────────────────────┐
-// │  Pingo — RPi Pico / Pico 2 Pin Selector                           │
+// │  Pingo — Microcontroller Pin Selector                              │
 // │  A demo application showcasing the ImmyGo UI framework.           │
 // │                                                                    │
 // │  This project is structured as a learning guide for building       │
@@ -59,11 +59,11 @@ func main() {
 	//
 	// The build function is pure: it reads state and returns Views.
 	// ImmyGo diffs the tree and only repaints what changed.
-	ui.Run("Pingo — RPi Pico Pin Selector", func() ui.View {
+	ui.Run("Pingo — Pin Selector", func() ui.View {
 		return buildApp()
 	},
 		// Set the initial window size to 1280×800.
-		ui.Size(1280, 800),
+		ui.Size(1440, 900),
 
 		// WithThemeRef allows runtime theme switching.
 		// We pass a *ThemeRefValue created in state.go; calling

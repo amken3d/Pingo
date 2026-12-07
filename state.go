@@ -21,12 +21,11 @@ package main
 import (
 	"gioui.org/layout"
 	giowidget "gioui.org/widget"
+	"strings"
 
 	"github.com/amken3d/Pingo/pindata"
 	"github.com/amken3d/immygo/ai"
-	"github.com/amken3d/immygo/theme"
 	"github.com/amken3d/immygo/ui"
-	"github.com/amken3d/immygo/widget"
 )
 
 // ─── Reactive State Variables ─────────────────────────────────────────
@@ -35,7 +34,7 @@ import (
 // Read with .Get(), write with .Set(v) or .Update(fn).
 
 var (
-	// boardChoice toggles between Pico (0) and Pico 2 (1).
+	// boardChoice is the index into boardList of the selected board.
 	// Changing this causes the entire UI to re-render with the
 	// correct board specifications.
 	boardChoice = ui.NewState(0)
@@ -61,8 +60,9 @@ var (
 	// (e.g., "SPI0 RX"). Empty string means no function is active.
 	selectedPeriphFunc = ui.NewState("")
 
-	// isDark tracks the current theme mode for the toggle.
-	isDark = ui.NewState(false)
+	// rightTab is the selected tab in the Pinout page's right panel
+	// (0 = Assignments, 1 = AI Assistant).
+	rightTab = ui.NewState(0)
 
 	// AI settings state.
 	aiProviderChoice = ui.NewState("auto")
@@ -73,15 +73,14 @@ var (
 	aiStatus = ui.NewState("loading")
 )
 
-// Persistent theme toggle widget — must live at package level.
-var themeToggle = ui.Toggle(false).OnChange(func(on bool) {
-	isDark.Set(on)
-	if on {
-		themeRefVal.Set(theme.FluentDark())
-	} else {
-		themeRefVal.Set(theme.FluentLight())
-	}
-})
+// themeDropdown picks one of appThemes (tokens.go). Like every
+// stateful widget it lives at package level.
+var themeDropdown = ui.Dropdown(themeNames()...).
+	SetSelected(0).
+	DDWidth(180).
+	OnSelect(func(i int, _ string) {
+		themeRefVal.Set(appThemes[i].Build())
+	})
 
 // ─── Theme Reference ──────────────────────────────────────────────────
 //
@@ -89,29 +88,14 @@ var themeToggle = ui.Toggle(false).OnChange(func(on bool) {
 // to ui.WithThemeRef(). Calling themeRefVal.Set(newTheme) swaps the
 // theme at runtime — all widgets re-render with new colors instantly.
 
-var themeRefVal = ui.NewThemeRef(theme.FluentLight())
+var themeRefVal = ui.NewThemeRef(workbenchDark())
 
-// ─── Persistent SideNav Widget ────────────────────────────────────────
+// ─── Page routing ────────────────────────────────────────────────────
 //
-// IMPORTANT: This is a lower-level widget (widget.NewSideNav), not the
-// declarative ui.SideNav(). We store it at package level because Gio's
-// Clickable widgets track mouse press/release events across frames.
-// If we recreated the SideNav every frame (as ui.SideNav() does),
-// the Clickable that received the mouse-down would be discarded before
-// the mouse-up, and clicks would never register.
-//
-// We wrap this in a ui.ViewFunc in layout.go to bridge it into the
-// declarative View tree.
+// currentPage is a plain int: it only changes in tap handlers, which run
+// on the UI goroutine and are followed by a redraw anyway.
 
-var (
-	currentPage int
-
-	sideNav = widget.NewSideNav(
-		widget.NavItem{Label: "Pinout", Icon: "\u25A0"},   // ■
-		widget.NavItem{Label: "My Pins", Icon: "\u2611"},  // ☑
-		widget.NavItem{Label: "Settings", Icon: "\u2699"}, // ⚙
-	).WithOnSelect(func(i int) { currentPage = i }).WithWidth(180)
-)
+var currentPage int
 
 // ─── AI Engine ────────────────────────────────────────────────────────
 //
@@ -131,22 +115,28 @@ var (
 	chatPanel *ai.ChatPanel
 )
 
+// pingoSystemPrompt builds the assistant's instructions. ImmyGo fixes the
+// system prompt when the engine is created, so it carries the rules for
+// every chip family; askAI tells the model which board is selected.
 func pingoSystemPrompt() string {
-	return `You are Pingo, an expert assistant for Raspberry Pi Pico and Pico 2 hardware design.
-You help users choose the right GPIO pins for their projects.
-When asked about pin selection:
-- Consider peripheral function conflicts (SPI, I2C, UART share GPIOs)
-- Note PWM slice sharing (e.g. GP0 and GP16 share PWM0A)
-- Remember ADC is only on GP26-GP28
-- All GPIOs are 3.3V, not 5V tolerant
-- Suggest optimal pin groupings for common peripherals
-Keep answers concise and practical. Use pin names like GP0, GP1, etc.
+	var rules []string
+	for _, f := range pindata.AllFamilies() {
+		rules = append(rules, f.Info().AIRules)
+	}
+	return `You are Pingo, an expert assistant for microcontroller hardware design.
+You help users choose the right GPIO pins for Raspberry Pi Pico / RP2040 / RP2350,
+PJRC Teensy and Espressif ESP32 boards. Each question starts with the selected board.
+Keep answers concise and practical, and use the pin naming of the selected board.
+
+` + strings.Join(rules, "\n\n") + `
 
 IMPORTANT: When suggesting specific pin assignments, always include a structured
-summary block at the end using this exact format (one per line):
-PIN: GP0 -> SPI0 RX
-PIN: GP1 -> SPI0 TX
-PIN: GP2 -> SPI0 SCK
+summary block at the end using this exact format (one per line), with the GPIO
+number written the way the selected board names it:
+PIN: GP0 -> SPI0 RX        (Raspberry Pi)
+PIN: GPIO18 -> SPI3 SCK    (ESP32)
+PIN: pin 11 -> SPI MOSI    (Teensy)
+Use function names exactly as the app lists them (e.g. "UART1 TX", "I2C0 SDA", "LEDC CH0").
 This allows the app to auto-apply your suggestions.`
 }
 
@@ -202,6 +192,18 @@ var assignedPinsScrollList = func() *giowidget.List {
 	return l
 }()
 
+var leftPanelScroll = func() *giowidget.List {
+	l := &giowidget.List{}
+	l.Axis = layout.Vertical
+	return l
+}()
+
+var canvasScroll = func() *giowidget.List {
+	l := &giowidget.List{}
+	l.Axis = layout.Vertical
+	return l
+}()
+
 var settingsScrollList = func() *giowidget.List {
 	l := &giowidget.List{}
 	l.Axis = layout.Vertical
@@ -211,20 +213,27 @@ var settingsScrollList = func() *giowidget.List {
 // ─── Board Selector Dropdown ─────────────────────────────────────────
 // Persistent dropdown widget for selecting the board/chip variant.
 
-var boardDropdown = ui.Dropdown(
-	"Pico", "Pico 2", "RP2040", "RP2350A", "RP2350B",
-).Placeholder("Board / Chip").OnSelect(func(i int, s string) {
-	switchBoard(i)
-})
+// SetSelected(0) shows the default board instead of the placeholder;
+// DDWidth fits the longest name ("ESP32-S3 DevKitC-1").
+var boardDropdown = ui.Dropdown(boardNames()...).
+	Placeholder("Board / Chip").
+	SetSelected(0).
+	DDWidth(210).
+	OnSelect(func(i int, s string) {
+		switchBoard(i)
+	})
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
-var boardList = []pindata.Board{
-	pindata.Pico,
-	pindata.Pico2,
-	pindata.RP2040Chip,
-	pindata.RP2350AChip,
-	pindata.RP2350BChip,
+// boardList is the dropdown order; boardChoice indexes into it.
+var boardList = pindata.AllBoards()
+
+func boardNames() []string {
+	names := make([]string, len(boardList))
+	for i, b := range boardList {
+		names[i] = b.ShortName()
+	}
+	return names
 }
 
 func currentSpec() pindata.BoardSpec {
@@ -238,6 +247,7 @@ func currentSpec() pindata.BoardSpec {
 func switchBoard(idx int) {
 	if boardChoice.Get() != idx {
 		boardChoice.Set(idx)
+		currentHoverPin = nil // belongs to the previous board
 		clearAllSelections()
 		activeFilter.Set("All")
 		selectedPeriphFunc.Set("")

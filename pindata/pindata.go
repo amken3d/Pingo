@@ -1,34 +1,49 @@
-// Package pindata provides comprehensive pin mapping data for Raspberry Pi
-// Pico boards and bare RP-series microcontroller chips.
+// Package pindata provides pin mapping data for microcontroller boards and
+// bare chips: Raspberry Pi RP2040/RP2350 (Pico, Pico W, Pico 2, Pico 2 W),
+// PJRC Teensy 4.0 and Espressif ESP32 / -S3 / -C3 / -C6 DevKits.
+//
+// The package has no UI imports, so it can be tested and reused on its own.
 package pindata
 
+import (
+	"fmt"
+	"strconv"
+)
+
 // Board identifies a specific board or bare chip variant.
+//
+// New values are appended at the end so existing numbers never change.
 type Board int
 
 const (
-	Pico        Board = iota // RP2040-based Pico board
-	Pico2                    // RP2350A-based Pico 2 board
-	RP2040Chip               // Bare RP2040 chip (30 GPIOs)
-	RP2350AChip              // Bare RP2350A chip (30 GPIOs)
-	RP2350BChip              // Bare RP2350B chip (48 GPIOs)
+	Pico           Board = iota // RP2040-based Pico board
+	Pico2                       // RP2350A-based Pico 2 board
+	RP2040Chip                  // Bare RP2040 chip (30 GPIOs)
+	RP2350AChip                 // Bare RP2350A chip (30 GPIOs)
+	RP2350BChip                 // Bare RP2350B chip (48 GPIOs)
+	PicoW                       // Pico W (RP2040 + CYW43439 wireless)
+	Pico2W                      // Pico 2 W (RP2350A + CYW43439 wireless)
+	Teensy40                    // PJRC Teensy 4.0 (i.MX RT1062)
+	ESP32DevKitC                // ESP32-DevKitC V4 (ESP32-WROOM-32E)
+	ESP32S3DevKitC              // ESP32-S3-DevKitC-1 (ESP32-S3-WROOM-1)
+	ESP32C3DevKitM              // ESP32-C3-DevKitM-1 (ESP32-C3-MINI-1)
+	ESP32C6DevKitC              // ESP32-C6-DevKitC-1 (ESP32-C6-WROOM-1)
 )
 
-func (b Board) String() string {
-	switch b {
-	case Pico:
-		return "Raspberry Pi Pico (RP2040)"
-	case Pico2:
-		return "Raspberry Pi Pico 2 (RP2350)"
-	case RP2040Chip:
-		return "RP2040 (bare chip)"
-	case RP2350AChip:
-		return "RP2350A (bare chip)"
-	case RP2350BChip:
-		return "RP2350B (bare chip)"
-	default:
-		return "Unknown"
+// AllBoards returns every supported board in the order the UI lists them.
+func AllBoards() []Board {
+	return []Board{
+		Pico, PicoW, Pico2, Pico2W,
+		RP2040Chip, RP2350AChip, RP2350BChip,
+		Teensy40,
+		ESP32DevKitC, ESP32S3DevKitC, ESP32C3DevKitM, ESP32C6DevKitC,
 	}
 }
+
+func (b Board) String() string { return GetSpec(b).Name }
+
+// ShortName is the compact name used in the board dropdown.
+func (b Board) ShortName() string { return GetSpec(b).ShortName }
 
 // IsChip returns true for bare chip variants (no physical board layout).
 func (b Board) IsChip() bool {
@@ -38,28 +53,45 @@ func (b Board) IsChip() bool {
 // Function describes a peripheral function a GPIO can serve.
 type Function struct {
 	Name     string // e.g. "SPI0 RX", "I2C0 SDA", "UART0 TX"
-	Category string // "SPI", "I2C", "UART", "PWM", "ADC", "PIO", "GPIO"
+	Category string // "SPI", "I2C", "UART", "PWM", "ADC", "DAC", "Touch", "CAN", "PIO", "GPIO"
+
+	// Routed is true when the function reaches this pin through a
+	// GPIO matrix (ESP32) rather than being wired to it. Routed
+	// functions are available on many pins, so labels leave them out.
+	// The same function on its dedicated IO_MUX pin has Routed=false.
+	Routed bool
 }
 
-// Pin represents a single physical pin on the 40-pin header.
+// Pin represents a single physical pin on a header or package.
 type Pin struct {
-	PhysicalPin int        // 1-40 position on the header
-	Label       string     // Silk-screen label, e.g. "GP0", "GND", "3V3(OUT)"
+	PhysicalPin int        // 1-based position (see BoardSpec.Layout)
+	Label       string     // Silk-screen label, e.g. "GP0", "IO12", "GND"
 	GPIO        int        // GPIO number (-1 for power/ground pins)
 	IsGPIO      bool       // true if this is a user-accessible GPIO
 	IsPower     bool       // true for power pins (3V3, VSYS, VBUS)
 	IsGround    bool       // true for GND pins
-	IsSpecial   bool       // true for RUN, ADC_VREF, etc.
+	IsSpecial   bool       // true for RUN, EN, flash pins, etc.
 	Functions   []Function // available peripheral functions
 	ADCChannel  int        // ADC channel number (-1 if not ADC capable)
 	PWMSlice    int        // PWM slice number (-1 if not applicable)
 	PWMChannel  string     // "A" or "B" within the slice
+
+	// Warnings are pitfalls worth knowing before using the pin
+	// (strapping pin, input-only, used by flash or wireless...).
+	Warnings []string
+	// ADCWarnings apply only when the pin is used as an analog input
+	// (e.g. ESP32 ADC2 is unavailable while Wi-Fi runs).
+	ADCWarnings []string
+	// Notes are neutral facts (onboard LED, fastest SPI path...).
+	Notes []string
 }
 
 // BoardSpec holds the complete specification for a board variant.
 type BoardSpec struct {
 	Board       Board
-	Name        string
+	Family      Family
+	Name        string // full name, e.g. "ESP32-S3-DevKitC-1"
+	ShortName   string // dropdown label
 	Chip        string
 	FlashKB     int
 	RAMKB       int
@@ -70,93 +102,96 @@ type BoardSpec struct {
 	PIOBlocks   int
 	PIOSMs      int // state machines per PIO block
 	USBSupport  bool
+	Wireless    string // e.g. "Wi-Fi 4 + BLE 5"; empty if none
 	Pins        []Pin
+
+	// Physical layout used by the pinout diagram.
+	Layout     Layout
+	HeaderPins int     // pins on the two edge headers; the rest are extra pads
+	BoardWMM   float64 // board width in mm
+	BoardLMM   float64 // board length in mm
+	FirstPinMM float64 // distance from the top edge to the first pin centre
+	TopEdge    string  // what sits at the top edge in the diagram ("USB", "Antenna")
+
+	// SpecLine is a family-specific one-line summary (PIO blocks for RP,
+	// GPIO matrix for ESP32...). DataNote warns when pin data was entered
+	// by hand and should be checked against the vendor's documentation.
+	SpecLine string
+	DataNote string
 }
 
 // GetSpec returns the full board specification for the given board or chip.
 func GetSpec(b Board) BoardSpec {
 	switch b {
-	case Pico2:
-		return BoardSpec{
-			Board:       Pico2,
-			Name:        "Raspberry Pi Pico 2",
-			Chip:        "RP2350A",
-			FlashKB:     4096,
-			RAMKB:       520,
-			CPUCores:    2,
-			CPUArch:     "ARM Cortex-M33 / Hazard3 RISC-V",
-			MaxClockMHz: 150,
-			PWMChannels: 24,
-			PIOBlocks:   3,
-			PIOSMs:      4,
-			USBSupport:  true,
-			Pins:        buildPins(),
-		}
-	case RP2040Chip:
-		return BoardSpec{
-			Board:       RP2040Chip,
-			Name:        "RP2040",
-			Chip:        "RP2040",
-			FlashKB:     0, // external flash required
-			RAMKB:       264,
-			CPUCores:    2,
-			CPUArch:     "ARM Cortex-M0+",
-			MaxClockMHz: 133,
-			PWMChannels: 16,
-			PIOBlocks:   2,
-			PIOSMs:      4,
-			USBSupport:  true,
-			Pins:        buildRP2040QFN56(),
-		}
-	case RP2350AChip:
-		return BoardSpec{
-			Board:       RP2350AChip,
-			Name:        "RP2350A",
-			Chip:        "RP2350A",
-			FlashKB:     0, // external flash required
-			RAMKB:       520,
-			CPUCores:    2,
-			CPUArch:     "ARM Cortex-M33 / Hazard3 RISC-V",
-			MaxClockMHz: 150,
-			PWMChannels: 24,
-			PIOBlocks:   3,
-			PIOSMs:      4,
-			USBSupport:  true,
-			Pins:        buildRP2350AQFN60(),
-		}
-	case RP2350BChip:
-		return BoardSpec{
-			Board:       RP2350BChip,
-			Name:        "RP2350B",
-			Chip:        "RP2350B",
-			FlashKB:     0, // external flash required
-			RAMKB:       520,
-			CPUCores:    2,
-			CPUArch:     "ARM Cortex-M33 / Hazard3 RISC-V",
-			MaxClockMHz: 150,
-			PWMChannels: 24,
-			PIOBlocks:   3,
-			PIOSMs:      4,
-			USBSupport:  true,
-			Pins:        buildRP2350BQFN80(),
-		}
-	default: // Pico
-		return BoardSpec{
-			Board:       Pico,
-			Name:        "Raspberry Pi Pico",
-			Chip:        "RP2040",
-			FlashKB:     2048,
-			RAMKB:       264,
-			CPUCores:    2,
-			CPUArch:     "ARM Cortex-M0+",
-			MaxClockMHz: 133,
-			PWMChannels: 16,
-			PIOBlocks:   2,
-			PIOSMs:      4,
-			USBSupport:  true,
-			Pins:        buildPins(),
-		}
+	case Pico, PicoW, Pico2, Pico2W, RP2040Chip, RP2350AChip, RP2350BChip:
+		return rpSpec(b)
+	case Teensy40:
+		return teensy40Spec()
+	case ESP32DevKitC:
+		return esp32DevKitCSpec()
+	case ESP32S3DevKitC:
+		return esp32S3DevKitCSpec()
+	case ESP32C3DevKitM:
+		return esp32C3DevKitMSpec()
+	case ESP32C6DevKitC:
+		return esp32C6DevKitCSpec()
 	}
+	return rpSpec(Pico)
+}
+
+// rpSpec builds the Raspberry Pi boards and bare chips.
+func rpSpec(b Board) BoardSpec {
+	rp2040 := BoardSpec{
+		Family: FamilyRP, Chip: "RP2040", RAMKB: 264, CPUCores: 2,
+		CPUArch: "ARM Cortex-M0+", MaxClockMHz: 133, PWMChannels: 16,
+		PIOBlocks: 2, PIOSMs: 4, USBSupport: true,
+	}
+	rp2350 := BoardSpec{
+		Family: FamilyRP, Chip: "RP2350A", RAMKB: 520, CPUCores: 2,
+		CPUArch: "ARM Cortex-M33 / Hazard3 RISC-V", MaxClockMHz: 150, PWMChannels: 24,
+		PIOBlocks: 3, PIOSMs: 4, USBSupport: true,
+	}
+	pico := func(base BoardSpec, name, short string, flashKB int, wireless bool) BoardSpec {
+		s := base
+		s.Name, s.ShortName, s.FlashKB = name, short, flashKB
+		s.Pins = buildPins()
+		s.Layout, s.HeaderPins = LayoutDIP, 40
+		s.BoardWMM, s.BoardLMM, s.FirstPinMM = 21, 52.3, 1.37
+		s.TopEdge = "USB"
+		if wireless {
+			s.Wireless = "Wi-Fi 4 + Bluetooth 5.2 (CYW43439)"
+			s.DataNote = "Wireless chip uses GP23, GP24, GP25 and GP29 internally; the LED is on the CYW43 (WL_GPIO0), not GP25."
+		}
+		return s
+	}
+	chip := func(base BoardSpec, name, chipName string, pins []Pin) BoardSpec {
+		s := base
+		s.Name, s.ShortName, s.Chip = name, name, chipName
+		s.Pins = pins
+		s.Layout = LayoutQFN
+		return s
+	}
+
+	var s BoardSpec
+	switch b {
+	case PicoW:
+		s = pico(rp2040, "Raspberry Pi Pico W", "Pico W", 2048, true)
+	case Pico2:
+		s = pico(rp2350, "Raspberry Pi Pico 2", "Pico 2", 4096, false)
+	case Pico2W:
+		s = pico(rp2350, "Raspberry Pi Pico 2 W", "Pico 2 W", 4096, true)
+	case RP2040Chip:
+		s = chip(rp2040, "RP2040", "RP2040", buildRP2040QFN56())
+	case RP2350AChip:
+		s = chip(rp2350, "RP2350A", "RP2350A", buildRP2350AQFN60())
+	case RP2350BChip:
+		s = chip(rp2350, "RP2350B", "RP2350B", buildRP2350BQFN80())
+	default:
+		s = pico(rp2040, "Raspberry Pi Pico", "Pico", 2048, false)
+	}
+	s.Board = b
+	s.SpecLine = fmtSpecLine("PIO: %d blocks x %d SMs  |  PWM channels: %d", s.PIOBlocks, s.PIOSMs, s.PWMChannels)
+	return s
 }
 
 // GPIOPins returns only the user-accessible GPIO pins.
@@ -247,12 +282,9 @@ func special(label string) Pin {
 	return Pin{Label: label, GPIO: -1, IsSpecial: true}
 }
 
-func itoa(n int) string {
-	if n < 10 {
-		return string(rune('0' + n))
-	}
-	return string(rune('0'+n/10)) + string(rune('0'+n%10))
-}
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func fmtSpecLine(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 
 // buildPins constructs the 40-pin header in physical order.
 // The Pico and Pico 2 share the same physical pinout.
@@ -399,6 +431,12 @@ func CategoryColor(category string) uint32 {
 		return 0xF44336 // red
 	case "PIO":
 		return 0x00BCD4 // teal
+	case "DAC":
+		return 0xE91E63 // pink
+	case "Touch":
+		return 0x795548 // brown
+	case "CAN":
+		return 0x3F51B5 // indigo
 	case "GPIO":
 		return 0x607D8B // blue-grey
 	default:
@@ -408,5 +446,5 @@ func CategoryColor(category string) uint32 {
 
 // AllCategories returns the list of peripheral categories.
 func AllCategories() []string {
-	return []string{"GPIO", "SPI", "I2C", "UART", "PWM", "ADC", "PIO"}
+	return append([]string{"GPIO"}, append(append([]string{}, categoryOrder...), "PIO")...)
 }

@@ -2,18 +2,23 @@
 
 ![Screenshot.png](assets/Screenshot.png)
 
-A Raspberry Pi Pico / Pico 2 pin selector desktop application built with [ImmyGo](https://github.com/amken3d/immygo) — designed to showcase the framework's capabilities while being a genuinely useful hardware development tool.
+A microcontroller pin selector for Raspberry Pi Pico, Teensy and ESP32 boards — a desktop application built with [ImmyGo](https://github.com/amken3d/immygo) — designed to showcase the framework's capabilities while being a genuinely useful hardware development tool.
 
 ## Features
 
-- **Interactive Pinout Viewer** — Visual SVG-rendered board diagram with the full 40-pin header
+- **Multiple Chip Families** — Raspberry Pi (Pico, Pico W, Pico 2, Pico 2 W and bare RP2040/RP2350A/RP2350B), PJRC Teensy 4.0, and Espressif ESP32-DevKitC, ESP32-S3-DevKitC-1, ESP32-C3-DevKitM-1 and ESP32-C6-DevKitC-1
+- **Interactive Pinout Viewer** — The Pico uses its SVG artwork; every other dev board is drawn in code from its dimensions, with labels aligned to each pin
+- **GPIO Matrix Aware** — On ESP32, UART/SPI/I2C/PWM/CAN can go on almost any pin: Pingo highlights the dedicated IO_MUX pin and marks the rest "via GPIO matrix"
+- **Pin Cautions** — Strapping pins, input-only pins, flash/PSRAM pins, USB and console pins, and ADC2-vs-Wi-Fi are flagged in orange, explained on hover and listed on My Pins
 - **Bare Chip Support** — Dynamic QFN package rendering for RP2040 (QFN-56), RP2350A (QFN-60), and RP2350B (QFN-80) with all physical pins visible
 - **Pin Hover Details** — Hover over any pin (GPIO, power, ground, or special) to see its identity, assignment status, and available functions
 - **Pin Selector** — Browse and assign GPIO functions (SPI, I2C, UART, PWM, ADC, PIO) with category filtering
 - **Conflict Detection** — Automatically flags when selected peripherals share the same GPIO
-- **Board / Chip Switching** — Dropdown selector to switch between Pico, Pico 2, RP2040, RP2350A, and RP2350B instantly
+- **Board / Chip Switching** — Dropdown selector to switch between all 12 boards and chips instantly
+- **Export** — C/C++ header, TinyGo, MicroPython, CSV and Arduino for every board, plus ESP-IDF for ESP32 boards
 - **AI Assistant** — Built-in chat for pin selection advice, powered by multiple LLM backends (Ollama, Anthropic Claude, Yzma local GGUF)
-- **Dark/Light Themes** — Runtime theme switching with ImmyGo's reactive theme system
+- **Workbench UI** — Dark-first, EDA-style layout: peripheral picker, dotted canvas with pill pin labels, and a pin inspector next to Assignments and AI tabs
+- **12 Themes** — Pingo's Workbench Dark/Light plus ImmyGo's Nord, Catppuccin, Solarized, Material and Fluent; every colour is derived from the active theme
 - **Persistent Settings** — AI provider config saved to `~/.config/pingo/settings.json`
 
 ### Bare Chip QFN View
@@ -21,6 +26,16 @@ A Raspberry Pi Pico / Pico 2 pin selector desktop application built with [ImmyGo
 ![RP2.png](assets/RP2.png)
 
 Select a bare chip variant (RP2040, RP2350A, RP2350B) from the dropdown to see its QFN package rendered dynamically with all physical pins — GPIO, power, ground, and special pins like QSPI, USB, and SWD. Hover over any pin for details, click GPIO pins to assign peripheral functions.
+
+### Supported Boards
+
+| Family | Boards | Notes |
+|---|---|---|
+| Raspberry Pi | Pico, Pico W, Pico 2, Pico 2 W, RP2040, RP2350A, RP2350B | Fixed function per pin; PIO; PWM slice sharing |
+| PJRC Teensy | Teensy 4.0 | Arduino pin numbers; bottom pads listed under the board |
+| Espressif | ESP32-DevKitC V4, ESP32-S3-DevKitC-1, ESP32-C3-DevKitM-1, ESP32-C6-DevKitC-1 | GPIO matrix, IO_MUX, strapping/input-only/flash/USB caveats |
+
+The ESP32 pin tables were entered by hand from Espressif's DevKit user guides and datasheets (`pindata/esp32.go`). Check the official pinout before committing to hardware.
 
 ## How ImmyGo Is Used
 
@@ -33,10 +48,10 @@ ImmyGo apps return a `ui.View` tree from a build function. ImmyGo diffs the tree
 ```go
 ui.Run("Pingo", func() ui.View {
     return ui.VStack(
-        ui.AppBar("Title").Actions(ui.Button("Dark"), themeToggle),
-        ui.HStack(sideNavView, ui.Flex(1, pageContent())),
-    )
-}, ui.Size(1280, 800), ui.WithThemeRef(themeRefVal))
+        topBar(t),
+        ui.Flex(1, ui.HStack(navRail(t), ui.Flex(1, pageContent())).Spacing(0)),
+    ).Spacing(0)
+}, ui.Size(1440, 900), ui.WithThemeRef(themeRefVal))
 ```
 
 Layout primitives like `VStack`, `HStack`, `Flex`, `Spacer`, and `Expanded` compose naturally. Modifier chaining via `ui.Style(view).Background(c).Padding(n).Rounded(r)` keeps styling inline.
@@ -59,29 +74,29 @@ For map state (like pin selections), always replace the entire map — ImmyGo de
 
 ### Persistent Widgets
 
-Stateful Gio widgets (`SideNav`, `Toggle`, `Clickable`, `Editor`) track press/release events across frames. If you recreate them every frame, click state is lost. Store them in package-level variables:
+Stateful Gio widgets (`Dropdown`, `TabBar`, `Clickable`, `Editor`) track press/release events across frames. If you recreate them every frame, click state is lost. Store them in package-level variables:
 
 ```go
 // Correct — persists across frames:
-var themeToggle = ui.Toggle(false).OnChange(func(on bool) { ... })
+var themeDropdown = ui.Dropdown(themeNames()...).OnSelect(func(i int, _ string) { ... })
 
 // Wrong — would break interactivity:
-// toggle := ui.Toggle(false)  // inside a build function
+// dd := ui.Dropdown(...)  // inside a build function
 ```
 
-This is the single most important rule for interactive ImmyGo apps. Pingo uses this for the `SideNav`, theme toggle, pin clickables, dropdown, sliders, and scroll list.
+This is the single most important rule for interactive ImmyGo apps. Pingo uses this for the board and theme dropdowns, the right-panel tab bar, pin clickables, editors, sliders and scroll lists. (`Style(...).OnTap` is the exception: since ImmyGo v0.1.7 it keeps its own state per call site, so the nav rail and list rows can be built inline.)
 
 ### Bridging Gio Widgets with `ViewFunc`
 
 When you need a lower-level Gio widget that ImmyGo doesn't wrap declaratively, `ui.ViewFunc` bridges it into the View tree:
 
 ```go
-sideNavView := ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-    return sideNav.Layout(gtx, th)
+diagram := ui.ViewFunc(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+    return layoutHeaderDiagram(gtx, th, spec)
 })
 ```
 
-Pingo uses this for the `SideNav`, the AI `ChatPanel`, and the custom pin diagram renderer.
+Pingo uses this for the board and chip diagrams, the chat view, and small layout helpers. The reverse direction, laying out a declarative View from Gio code, is `ui.Layout(gtx, th, view)` (ImmyGo v0.1.7); `fillHeight`, `fillWidth` and `cell` in `layout.go` use it.
 
 ### Theme Switching
 
@@ -122,23 +137,31 @@ Building Pingo surfaced several practical insights for working with ImmyGo and G
 
 5. **Hover with plain variables, not reactive state.** Using `ui.NewState[*Pin]` for hover caused infinite re-render loops — every frame created a new pointer, which ImmyGo saw as a state change. The fix: a plain `var currentHoverPin *Pin` set during diagram layout and read by a `ViewFunc` in the same frame. Gio's `Clickable.Hovered()` only returns true on the frame with the pointer event, so the value persists until the next hover.
 
-6. **`Flex` is essential for scroll regions.** A `ui.Scroll` needs to know its available height. Wrapping the scrollable body in `ui.Flex(1, ...)` gives it "all remaining space" after fixed elements like the AppBar, which enables proper scrolling.
+6. **`Flex` is essential for scroll regions.** A `ui.Scroll` needs to know its available height. Wrapping the scrollable body in `ui.Flex(1, ...)` gives it "all remaining space" after fixed elements like the top bar, which enables proper scrolling.
 
 7. **Separate domain logic from UI.** The `pindata/` package has zero UI imports. Board specs, pin definitions, and conflict detection are pure Go — testable and reusable independently of ImmyGo. Peripheral function mapping (SPI, I2C, UART, PWM, ADC) is computed algorithmically from GPIO numbers, matching the RP2040/RP2350 datasheets.
 
 8. **AI calls must be async.** `assistant.Chat()` and `LoadAsync()` block the calling goroutine. Running them on the main thread freezes the UI. Always wrap in `go func() { ... }()`.
 
-9. **Page routing is just a switch.** No router library needed. A package-level `currentPage int` and a `switch` statement in the build function is simple and effective. The `SideNav.WithOnSelect()` callback updates the index.
+9. **Page routing is just a switch.** No router library needed. A package-level `currentPage int` and a `switch` statement in the build function is simple and effective. Each nav-rail item's `OnTap` updates the index.
 
 10. **Settings persistence needs care with secrets.** Non-secret config (provider, model, temperature) is saved to `~/.config/pingo/settings.json`. API keys are *never* written to disk — they're held in memory for the session or read from environment variables.
 
-11. **Reserve fixed space for dynamic content.** The hover detail panel always renders exactly 2 lines regardless of content, using a space placeholder when empty. This prevents layout jumps when hovering between pins with different amounts of information.
+11. **Reserve fixed space for dynamic content.** The pin inspector has a minimum height, so the tabs below it don't jump when hovering between pins with different amounts of information.
+
+12. **Redraw on demand (ImmyGo v0.1.7+).** ImmyGo only draws a frame for input, `State` changes, `ui.Post` or an invalidate. Anything a goroutine changes in a plain variable needs `ui.Post`; a view that reads a value set later in the same frame (the hover panel) must request one more frame with `gtx.Execute(op.InvalidateCmd{})`.
+
+13. **Model the hardware, not one board.** Supporting a second family forced a `pindata.Family` layer (GPIO naming, AI rules), a `Layout` + millimetre dimensions per board instead of constants measured from one SVG, and a `Routed` flag for functions that reach a pin through a GPIO matrix. Adding a board is now a pin table, not UI code.
+
+14. **Design tokens, not colour literals.** `tokens.go` derives every colour (pin states, category accents, canvas) from the active `theme.Theme`, choosing brighter or deeper variants for dark and light backgrounds. That is what makes all 12 themes work without per-theme code.
+
+15. **Know the layout defaults.** ImmyGo stacks add 8dp between children (use `.Spacing(0)` for panels that should touch), `Style(v).Width()` caps width rather than fixing it, and buttons draw at content size. `layout.go` has small `ViewFunc` helpers for exact widths and full-height panels.
 
 ## Getting Started
 
 ### Prerequisites
 
-**Go 1.24+** is required. Gio also needs platform libraries for window management, input, and GPU drawing.
+**Go 1.26+** is required (ImmyGo v0.1.7 needs it). Gio also needs platform libraries for window management, input, and GPU drawing.
 
 #### Debian / Ubuntu
 
@@ -206,15 +229,24 @@ Configure providers in the Settings page within the app.
 ```
 main.go              App entry point, ui.Run, theme, window options
 state.go             Reactive state, AI engine, persistent widgets, board switching
-layout.go            Main layout: AppBar, SideNav, page routing
-page_pinout.go       Pinout viewer, QFN chip diagram, pin selector, hover details, AI chat
-page_mypins.go       Selected pins summary with conflict detection
-page_settings.go     AI provider & app settings
+tokens.go            Workbench themes, theme picker list, semantic colour tokens
+layout.go            App shell: top bar, nav rail, page routing, layout helpers
+page_pinout.go       Pinout workbench: peripheral picker, inspector, Assignments/AI tabs
+pin_style.go         How a pin label looks in each state (one source for both diagrams)
+board_render.go      Dotted canvas + any two-header dev board drawn from its dimensions
+chip_render.go       Bare-chip QFN diagram
+chat_view.go         Chat panel with selectable text
+export.go            C, TinyGo, MicroPython, CSV, Arduino and ESP-IDF exports
+page_mypins.go       Review, name, design checks and export
+page_settings.go     AI provider & generation settings
 svg.go               Embedding & rasterizing SVG assets
 config.go            Settings persistence
 pindata/
-  pindata.go         Board specs, pin definitions, categories, conflict detection
+  pindata.go         Board registry, pin/board types, Pico header, conflict detection
+  family.go          Chip families (GPIO naming, AI rules), header layouts, categories
   rp_chips.go        Full QFN pinouts for RP2040, RP2350A, RP2350B with algorithmic peripheral mapping
+  teensy40.go        Teensy 4.0 pinout
+  esp32.go           ESP32 / -S3 / -C3 / -C6 DevKits: GPIO matrix, IO_MUX, ADC/touch/DAC, caveats
 assets/
   pico.svg           Pico/Pico 2 board SVG (from tinygo-org/playground)
   qfn56/60/80.svg    QFN package reference SVGs

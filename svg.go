@@ -20,8 +20,6 @@ import (
 	"embed"
 	"fmt"
 	"image"
-	"image/color"
-	"image/draw"
 
 	"github.com/amken3d/Pingo/pindata"
 	"github.com/srwiley/oksvg"
@@ -43,8 +41,10 @@ var chipImages map[pindata.Board]image.Image
 func loadAllSVGs() {
 	boardImg := rasterizeSVG("assets/pico.svg", true)
 	chipImages = map[pindata.Board]image.Image{
-		pindata.Pico:  boardImg,
-		pindata.Pico2: boardImg,
+		pindata.Pico:   boardImg,
+		pindata.PicoW:  boardImg,
+		pindata.Pico2:  boardImg,
+		pindata.Pico2W: boardImg,
 	}
 }
 
@@ -76,11 +76,10 @@ func rasterizeSVG(path string, rotate bool) image.Image {
 	w, h := int(icon.ViewBox.W*6), int(icon.ViewBox.H*6)
 	icon.SetTarget(0, 0, float64(w), float64(h))
 
-	// Create the target canvas with a white background.
+	// Create the target canvas.
 	rgba := image.NewNRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(rgba, rgba.Bounds(), &image.Uniform{
-		C: color.NRGBA{R: 255, G: 255, B: 255, A: 255},
-	}, image.Point{}, draw.Src)
+	// The canvas stays transparent so the board sits on the dark or light
+	// workbench background instead of a white box.
 
 	// Rasterise SVG vector paths onto the canvas.
 	scanner := rasterx.NewScannerGV(w, h, rgba, rgba.Bounds())
