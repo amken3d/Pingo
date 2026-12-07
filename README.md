@@ -12,11 +12,13 @@ A microcontroller pin selector for Raspberry Pi Pico, Teensy and ESP32 boards �
 - **Pin Cautions** — Strapping pins, input-only pins, flash/PSRAM pins, USB and console pins, and ADC2-vs-Wi-Fi are flagged in orange, explained on hover and listed on My Pins
 - **Bare Chip Support** — Dynamic QFN package rendering for RP2040 (QFN-56), RP2350A (QFN-60), and RP2350B (QFN-80) with all physical pins visible
 - **Pin Hover Details** — Hover over any pin (GPIO, power, ground, or special) to see its identity, assignment status, and available functions
-- **Pin Selector** — Browse and assign GPIO functions (SPI, I2C, UART, PWM, ADC, PIO) with category filtering
-- **Conflict Detection** — Automatically flags when selected peripherals share the same GPIO
+- **Pin Selector** — Browse and assign GPIO functions with category filtering; each board shows only the categories it has (SPI, I2C, UART, PWM, ADC, plus PIO on RP chips and DAC, Touch and CAN on ESP32)
+- **Design Checks** — Flags GPIOs claimed by two peripherals, RP2040/RP2350 pins that share a PWM slice and channel, and pin cautions
+- **Custom Pin Names** — Name each assigned pin on My Pins; the names carry into every export
 - **Board / Chip Switching** — Dropdown selector to switch between all 12 boards and chips instantly
 - **Export** — C/C++ header, TinyGo, MicroPython, CSV and Arduino for every board, plus ESP-IDF for ESP32 boards
-- **AI Assistant** — Built-in chat for pin selection advice, powered by multiple LLM backends (Ollama, Anthropic Claude, Yzma local GGUF)
+- **AI Assistant** — Built-in chat for pin selection advice, powered by multiple LLM backends (Yzma local GGUF, Ollama, Anthropic Claude)
+- **Apply AI Suggestions** — The assistant ends its answers with `PIN: GP0 -> SPI0 RX` lines in the selected board's pin naming; one click assigns every suggestion that is valid for that board
 - **Workbench UI** — Dark-first, EDA-style layout: peripheral picker, dotted canvas with pill pin labels, and a pin inspector next to Assignments and AI tabs
 - **12 Themes** — Pingo's Workbench Dark/Light plus ImmyGo's Nord, Catppuccin, Solarized, Material and Fluent; every colour is derived from the active theme
 - **Persistent Settings** — AI provider config saved to `~/.config/pingo/settings.json`
@@ -103,13 +105,13 @@ Pingo uses this for the board and chip diagrams, the chat view, and small layout
 `ui.NewThemeRef()` creates a reactive theme reference. Pass it to `ui.WithThemeRef()` at startup, then swap themes at runtime with `.Set()`:
 
 ```go
-var themeRefVal = ui.NewThemeRef(theme.FluentLight())
+var themeRefVal = ui.NewThemeRef(workbenchDark())
 
-// Toggle dark mode:
-themeRefVal.Set(theme.FluentDark())
+// The theme dropdown in the top bar:
+themeRefVal.Set(appThemes[i].Build())
 ```
 
-All widgets re-render with the new colors instantly.
+All widgets re-render with the new colors instantly. Pingo's own Workbench Dark/Light themes are built in `tokens.go`; the other ten come from ImmyGo's `theme` package.
 
 ### AI Integration
 
@@ -122,6 +124,16 @@ chatPanel = ai.NewChatPanel(assistant)
 ```
 
 AI calls block, so run them in goroutines. `chatPanel.SendMessage()` handles the conversation display automatically.
+
+The system prompt (`pingoSystemPrompt` in `state.go`) is built from each chip family's rules and asks the model to finish with a structured block:
+
+```
+PIN: GP0 -> SPI0 RX        (Raspberry Pi)
+PIN: GPIO18 -> SPI3 SCK    (ESP32)
+PIN: pin 11 -> SPI MOSI    (Teensy)
+```
+
+`ai_suggest.go` parses those lines (falling back to looser phrasing such as "GP0 for SPI0 RX"), matches each function against what the pin actually offers on the selected board, and applies the valid ones when you press **Apply AI suggestions**.
 
 ## Lessons Learned
 
@@ -216,13 +228,13 @@ go build .
 
 ### AI Setup (optional)
 
-The AI assistant auto-detects available providers. To use a specific one:
+With the provider set to **auto** (the default), the assistant tries Yzma, then Ollama, then Anthropic:
 
-- **Ollama** — Have Ollama running locally (default `http://localhost:11434`)
-- **Anthropic Claude** — Set `ANTHROPIC_API_KEY` environment variable
 - **Yzma** — Local GGUF model inference (no external service needed)
+- **Ollama** — Have Ollama running locally (default `http://localhost:11434`)
+- **Anthropic Claude** — Set the `ANTHROPIC_API_KEY` environment variable, or paste a key on the Settings page (kept in memory for the session only)
 
-Configure providers in the Settings page within the app.
+Pick a provider, model, Ollama host, temperature and token limit on the Settings page. Everything except the API key is saved to `~/.config/pingo/settings.json`.
 
 ## Project Structure
 
@@ -232,6 +244,7 @@ state.go             Reactive state, AI engine, persistent widgets, board switch
 tokens.go            Workbench themes, theme picker list, semantic colour tokens
 layout.go            App shell: top bar, nav rail, page routing, layout helpers
 page_pinout.go       Pinout workbench: peripheral picker, inspector, Assignments/AI tabs
+ai_suggest.go        Parse "PIN: ..." lines from AI replies and apply them to the selection
 pin_style.go         How a pin label looks in each state (one source for both diagrams)
 board_render.go      Dotted canvas + any two-header dev board drawn from its dimensions
 chip_render.go       Bare-chip QFN diagram
@@ -250,6 +263,11 @@ pindata/
 assets/
   pico.svg           Pico/Pico 2 board SVG (from tinygo-org/playground)
   qfn56/60/80.svg    QFN package reference SVGs
+  Screenshot.png     README screenshots
+  RP2.png
+cmd/
+  imgtest/           Standalone check of the SVG rasterizing pipeline (oksvg + rasterx in a Gio window)
+Amken_AI-Policy.md   Amken's AI usage policy
 ```
 
 ## License
@@ -257,4 +275,4 @@ assets/
 See [LICENSE](LICENSE) for details.
 
 ## Development Notes
-This project was built with significant AI assistance (primarily Claude by Anthropic) for code generation, documentation, and scaffolding. Architecture, design decisions, hardware domain knowledge, and review are my own. I’m a solo founder shipping across embedded hardware, firmware, and desktop software — AI-assisted development is core to how I work at that breadth.
+This project was built with significant AI assistance (primarily Claude by Anthropic) for code generation, documentation, and scaffolding. Architecture, design decisions, hardware domain knowledge, and review are my own. I’m a solo founder shipping across embedded hardware, firmware, and desktop software — AI-assisted development is core to how I work at that breadth. See [Amken_AI-Policy.md](Amken_AI-Policy.md) for the full policy.
