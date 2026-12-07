@@ -1,37 +1,44 @@
 // ┌──────────────────────────────────────────────────────────────────────┐
-// │  Pingo — Microcontroller Pin Selector                              │
-// │  A demo application showcasing the ImmyGo UI framework.           │
-// │                                                                    │
-// │  This project is structured as a learning guide for building       │
-// │  desktop apps with ImmyGo. Each file covers a specific concept:   │
-// │                                                                    │
-// │  main.go           → App entry point, ui.Run, theme, options       │
-// │  state.go          → Reactive state, AI engine, persistent widgets │
-// │  layout.go         → Main layout: AppBar, SideNav, page routing    │
-// │  page_pinout.go    → Pinout + pin selector + AI assist             │
-// │  page_mypins.go    → Selected pins summary, conflict detection     │
-// │  page_settings.go  → AI provider & app settings                    │
-// │  svg.go            → Embedding & rasterising SVG assets            │
-// │  pindata/          → Domain model (no UI dependency)               │
+// │  Pingo — Microcontroller Pin Selector                                │
+// │  A demo application showcasing the ImmyGo UI framework.              │
+// │                                                                      │
+// │  This project is structured as a learning guide for building         │
+// │  desktop apps with ImmyGo. Each file covers a specific concept:      │
+// │                                                                      │
+// │  main.go          → App entry point, ui.Run, theme, window options   │
+// │  state.go         → Reactive state, AI engine, persistent widgets    │
+// │  tokens.go        → Workbench themes, theme list, colour tokens      │
+// │  layout.go        → Top bar, nav rail, page routing, layout helpers  │
+// │  page_pinout.go   → Pinout workbench: picker, inspector, AI tabs     │
+// │  ai_suggest.go    → Parse & apply AI pin suggestions                 │
+// │  pin_style.go     → How a pin label looks in each state              │
+// │  board_render.go  → Dev boards drawn from their dimensions           │
+// │  chip_render.go   → Bare-chip QFN diagram                            │
+// │  chat_view.go     → Chat panel with selectable text                  │
+// │  page_mypins.go   → Review, name, design checks & export             │
+// │  export.go        → C, TinyGo, MicroPython, CSV, Arduino, ESP-IDF    │
+// │  page_settings.go → AI provider & generation settings                │
+// │  config.go        → Settings persistence (no secrets on disk)        │
+// │  svg.go           → Embedding & rasterising SVG assets               │
+// │  pindata/         → Domain model (no UI dependency)                  │
 // └──────────────────────────────────────────────────────────────────────┘
 //
 // # How ImmyGo Apps Work
 //
 //  1. Call ui.Run() with a title, a build function, and options.
-//  2. The build function returns a ui.View tree every frame.
+//  2. The build function returns a ui.View tree each time ImmyGo
+//     redraws (on input, State changes, ui.Post or an invalidate).
 //  3. ImmyGo handles Gio's layout.Context/Dimensions internally.
 //  4. Use State[T] for reactive values that trigger re-renders.
-//  5. Stateful widgets (SideNav, Toggle, etc.) must persist across
-//     frames — store them in package-level variables.
+//  5. Stateful widgets (Dropdown, TabBar, Clickable, Editor) must
+//     persist across frames — store them in package-level variables.
 //
 // # Running
 //
 //	go run .
 //
-// Requires Gio system deps on Linux:
-//
-//	apt install libwayland-dev libxkbcommon-x11-dev libgles2-mesa-dev \
-//	  libegl1-mesa-dev libx11-xcb-dev libvulkan-dev libxcursor-dev libxfixes-dev
+// Requires Go 1.26+ and, on Linux, Gio's system libraries. See the
+// README for the package list for each distribution.
 package main
 
 import (
