@@ -4,6 +4,8 @@
 
 A desktop pin selector for Raspberry Pi Pico, Teensy and ESP32 boards. Pick peripherals, assign them to pins, spot hardware gotchas, then export the result as code. Built with [ImmyGo](https://github.com/amken3d/immygo).
 
+▶ **[Watch the 3-minute walkthrough](https://youtu.be/jreh4Rqob3M)**: planning the pins for a Pico 2 robot, from the first pin to exported TinyGo and MicroPython code.
+
 ## Supported Boards
 
 | Family | Boards | Notes |
