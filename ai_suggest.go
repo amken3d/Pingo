@@ -31,7 +31,7 @@ func parseSuggestions(text string) []pinSuggestion {
 	structured := regexp.MustCompile(`(?i)PIN:\s*(?:GPIO|GP|IO|pin\s*|D)?(\d+)\s*[-=~>]+\s*(.+)`)
 	for _, m := range structured.FindAllStringSubmatch(text, -1) {
 		gpio, _ := strconv.Atoi(m[1])
-		fn := strings.TrimSpace(m[2])
+		fn := cleanFunction(m[2])
 		if !seen[gpio] && fn != "" {
 			suggestions = append(suggestions, pinSuggestion{GPIO: gpio, Function: fn})
 			seen[gpio] = true
@@ -54,6 +54,17 @@ func parseSuggestions(text string) []pinSuggestion {
 	}
 
 	return suggestions
+}
+
+// cleanFunction reduces the text after "->" to a bare function name.
+// Models often copy the system prompt's examples verbatim, including the
+// "(Raspberry Pi)" board note, or wrap the name in markdown.
+func cleanFunction(s string) string {
+	if i := strings.IndexByte(s, '('); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.Trim(s, " \t*`_.,;:")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // lastAssistantMessage returns the content of the most recent AI response.
