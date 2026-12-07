@@ -2,7 +2,7 @@
 
 ![Screenshot.png](assets/Screenshot.png)
 
-A desktop pin selector for Raspberry Pi Pico, Teensy and ESP32 boards. Pick peripherals, assign them to pins, catch conflicts and hardware gotchas, then export the result as code. Built with [ImmyGo](https://github.com/amken3d/immygo).
+A desktop pin selector for Raspberry Pi Pico, Teensy and ESP32 boards. Pick peripherals, assign them to pins, spot hardware gotchas, then export the result as code. Built with [ImmyGo](https://github.com/amken3d/immygo).
 
 ## Supported Boards
 
@@ -19,7 +19,8 @@ The ESP32 pin tables were entered by hand from Espressif's DevKit user guides an
 - **Interactive pinout** — Hover any pin for its functions and status; click a GPIO to assign a peripheral. Filter by category (SPI, I2C, UART, PWM, ADC, plus PIO on RP chips and DAC, Touch and CAN on ESP32).
 - **Bare chip view** — RP2040 (QFN-56), RP2350A (QFN-60) and RP2350B (QFN-80) drawn with every physical pin, including power, QSPI, USB and SWD.
 - **GPIO matrix aware** — On ESP32, routable peripherals show the dedicated IO_MUX pin and mark the rest "via GPIO matrix".
-- **Design checks** — Flags GPIOs claimed twice, RP pins sharing a PWM slice and channel, and cautions such as strapping, input-only, flash/PSRAM, USB/console pins and ADC2 vs Wi-Fi.
+- **One function per pin** — Each GPIO takes one function and each function goes on one pin, so a pin can't be double-booked. Selecting a function highlights every pin that offers it, such as the other GPIO on the same RP PWM slice and channel.
+- **ESP32 cautions** — Strapping, input-only, flash/PSRAM, USB/console and ADC2-vs-Wi-Fi pins are outlined on the board, explained in the inspector, and listed under Design checks on My Pins for the pins you use.
 - **Custom pin names** — Name each assigned pin on My Pins; the names carry into every export.
 - **Export** — C/C++ header, TinyGo, MicroPython, CSV and Arduino for every board, plus ESP-IDF for ESP32.
 - **AI assistant** — Ask for pin advice via Yzma (local GGUF), Ollama or Anthropic Claude, then click **Apply AI suggestions** to assign the pins it recommends.
@@ -95,5 +96,5 @@ Amken_AI-Policy.md   Amken's AI usage policy
 
 See [LICENSE](LICENSE) for details.
 
-## Development Notes
-This project was built with significant AI assistance (primarily Claude by Anthropic) for code generation, documentation, and scaffolding. Architecture, design decisions, hardware domain knowledge, and review are my own. I’m a solo founder shipping across embedded hardware, firmware, and desktop software — AI-assisted development is core to how I work at that breadth. See [Amken_AI-Policy.md](Amken_AI-Policy.md) for the full policy.
+## Development notes
+This project was built with significant AI assistance (primarily Claude Code by Anthropic) for code generation, documentation, and scaffolding. ImmyGo itself is designed to be AI-first, so this is consistent with the project's own philosophy rather than something to hide.
