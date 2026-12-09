@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pingo: plan your microcontroller pins before the PCB</title>
+  <meta name="description" content="Pingo is a free desktop pin planner for Raspberry Pi Pico, Teensy and ESP32 boards. See what each pin can do, which pins share hardware and which can stop your board booting, then export the pin map to code.">
+  <link rel="canonical" href="https://pin-go.app/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#0a0c0f">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://pin-go.app/">
+  <meta property="og:title" content="Pingo: plan your microcontroller pins before the PCB">
+  <meta property="og:description" content="A free desktop pin planner for Raspberry Pi Pico, Teensy and ESP32 boards, with exports to TinyGo, MicroPython, C and Arduino.">
+  <meta property="og:image" content="https://pin-go.app/img/og.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/main.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="/" aria-label="Pingo home">
+        <img src="/favicon.svg" alt="" width="32" height="32">
+        <span>Pingo</span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#why">Why</a>
+        <a href="#video">Video</a>
+        <a href="#features">Features</a>
+        <a href="#boards">Boards</a>
+        <a href="#download">Download</a>
+        <a href="/app/">Try it</a>
+        <a href="https://github.com/amken3d/Pingo">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow">Free, open-source pin planner</p>
+        <h1>Plan your microcontroller pins <span class="accent">before the PCB.</span></h1>
+        <p class="lede">Pingo shows what every pin on a Raspberry Pi Pico, Teensy or ESP32 board can do, which pins share hardware, and which ones can stop your board from booting. Plan the pins, then export them straight into your firmware.</p>
+        <div class="cta">
+          <a class="btn primary" id="dl-main" href="#download">Download Pingo</a>
+          <a class="btn ghost" href="/app/">Try it in your browser</a>
+        </div>
+        <p class="fine" id="dl-note">Windows, macOS and Linux · MIT licensed · no account, no tracking</p>
+        <figure class="shot hero-shot">
+          <a class="launch" href="/app/" aria-label="Open Pingo in your browser">
+          <img src="/img/pinout.webp" srcset="/img/pinout-960.webp 960w, /img/pinout.webp 1920w" sizes="(max-width: 1100px) 100vw, 1100px"
+               width="1920" height="1080" alt="Pingo planning a Pico 2 robot: motor, servo, IMU, radio and battery pins assigned on the board diagram, with the pin inspector on the right.">
+          <span class="launch-tag" aria-hidden="true">Live app · click to open</span>
+          <span class="launch-cta" aria-hidden="true">
+            <span class="launch-play"></span>
+            <span class="launch-label"><strong>Launch Pingo in your browser</strong><small>Runs right here. Nothing to install.</small></span>
+          </span>
+          </a>
+        </figure>
+      </div>
+    </section>
+
+    <section id="why" class="band">
+      <div class="wrap">
+        <h2>Picking pins is the easy part. Until it isn't.</h2>
+        <p class="section-lede">The rules are all in the datasheets, spread across function tables, pinout diagrams and forum threads, and different for every chip. Most of us find the mistake when the bus won't start, or when the PCB comes back.</p>
+        <div class="cards">
+          <article class="card">
+            <span class="dot" style="--c: var(--blue)"></span>
+            <h3>Pins only do certain jobs</h3>
+            <p>GP4 on a Pico can be I2C0's data line, but never I2C1's. Pingo lists every function a pin offers and highlights where a function can go.</p>
+          </article>
+          <article class="card">
+            <span class="dot" style="--c: var(--violet)"></span>
+            <h3>Hidden shared hardware</h3>
+            <p>Two pins can drive the same PWM channel: put a motor on each and they always run at the same speed. Pick a function and Pingo lights up every pin that shares it.</p>
+          </article>
+          <article class="card">
+            <span class="dot" style="--c: var(--orange)"></span>
+            <h3>ESP32 boot and Wi-Fi traps</h3>
+            <p>Strapping pins can stop a board from booting, and ADC2 inputs stop working once Wi-Fi starts. Pingo outlines these pins and explains each one.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="video">
+      <div class="wrap narrow">
+        <h2>See it plan a real project</h2>
+        <p class="section-lede">Three minutes: the pins for a small Pico 2 robot, from the first pin to exported TinyGo and MicroPython code.</p>
+        <div class="video" data-id="jreh4Rqob3M">
+          <button type="button" class="play" aria-label="Play the Pingo walkthrough video (loads YouTube)">
+            <img src="/img/video-poster.webp" width="1280" height="720" alt="" loading="lazy">
+            <span class="play-icon" aria-hidden="true"></span>
+          </button>
+        </div>
+        <p class="fine center">The video loads from YouTube (privacy-enhanced mode) only when you press play. <a href="https://youtu.be/jreh4Rqob3M">Open on YouTube</a></p>
+      </div>
+    </section>
+
+    <section id="features" class="band">
+      <div class="wrap">
+        <div class="feature">
+          <div class="feature-text">
+            <h2>ESP32 cautions, explained</h2>
+            <p>Strapping, input-only, flash and PSRAM, USB and console, and ADC2-versus-Wi-Fi pins are outlined on the board. Hover a pin and the inspector says what the caution means; the pins you use are listed again under Design checks.</p>
+            <p>On Raspberry Pi boards, picking a function highlights every pin that offers it, including the other pin on the same PWM slice and channel.</p>
+          </div>
+          <figure class="shot"><img src="/img/esp32.webp" width="1200" height="720" loading="lazy" alt="ESP32-S3 DevKitC-1 in Pingo: the inspector explains that GPIO0 is a strapping pin wired to the BOOT button."></figure>
+        </div>
+        <div class="feature flip">
+          <div class="feature-text">
+            <h2>Name your pins, export the code</h2>
+            <p>Give each pin the name you'll use in firmware, check the design, then export to TinyGo, MicroPython, a C/C++ header, Arduino or CSV, plus ESP-IDF on ESP32 boards. Your names come straight through, so the pinout and the code never drift apart.</p>
+<pre class="code"><span class="c"># Pin configuration generated by Pingo</span>
+<span class="c"># Board: Raspberry Pi Pico 2</span>
+
+<span class="k">from</span> machine <span class="k">import</span> Pin
+
+LEFT_MOTOR           = 2  <span class="c"># GP2 - PWM1 A (PWM)</span>
+IMU_SDA              = 4  <span class="c"># GP4 - I2C0 SDA (I2C)</span>
+RADIO_TX             = 8  <span class="c"># GP8 - UART1 TX (UART)</span>
+BATTERY_SENSE        = 26  <span class="c"># GP26 - ADC0 (ADC)</span></pre>
+          </div>
+          <figure class="shot"><img src="/img/mypins.webp" width="1100" height="862" loading="lazy" alt="The My Pins page: named pins, a passing design check and export buttons for C/C++, Arduino, TinyGo, MicroPython and CSV."></figure>
+        </div>
+        <div class="cards two">
+          <article class="card">
+            <span class="dot" style="--c: var(--green)"></span>
+            <h3>Ask the built-in assistant</h3>
+            <p>Describe your parts and the assistant suggests pins. It runs on a local model through Ollama, or on Claude with your own API key. Apply its suggestions in one click; Pingo skips any the board can't actually do.</p>
+          </article>
+          <article class="card">
+            <span class="dot" style="--c: var(--accent)"></span>
+            <h3>Checked pin data</h3>
+            <p>Raspberry Pi pin functions are tested against the Raspberry Pi Pico SDK, and ESP32 cautions against Espressif's documentation. Spot a mistake on any board? <a href="https://github.com/amken3d/Pingo/issues">Open an issue</a>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="boards">
+      <div class="wrap">
+        <h2>Supported boards and chips</h2>
+        <div class="boards">
+          <div>
+            <h3>Raspberry Pi</h3>
+            <ul><li>Pico, Pico W</li><li>Pico 2, Pico 2 W</li><li>Bare RP2040, RP2350A and RP2350B chips, with every physical pin</li></ul>
+          </div>
+          <div>
+            <h3>PJRC</h3>
+            <ul><li>Teensy 4.0</li></ul>
+          </div>
+          <div>
+            <h3>Espressif</h3>
+            <ul><li>ESP32-DevKitC V4</li><li>ESP32-S3-DevKitC-1</li><li>ESP32-C3-DevKitM-1</li><li>ESP32-C6-DevKitC-1</li></ul>
+          </div>
+        </div>
+        <p class="fine">Want another board? <a href="https://github.com/amken3d/Pingo/issues">Tell us which one</a>.</p>
+      </div>
+    </section>
+
+    <section id="download" class="band">
+      <div class="wrap">
+        <h2>Download Pingo</h2>
+        <p class="section-lede">Unzip and run: nothing to install. Builds come from the <a href="https://github.com/amken3d/Pingo/releases/latest">latest GitHub release</a>. Or <a href="/app/">try it in your browser</a> first: everything except the AI assistant works there.</p>
+        <div class="downloads">
+          <a class="dl" data-os="windows-amd64" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-windows-amd64.zip"><strong>Windows</strong><span>Intel / AMD · .zip</span></a>
+          <a class="dl" data-os="windows-arm64" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-windows-arm64.zip"><strong>Windows</strong><span>ARM · .zip</span></a>
+          <a class="dl" data-os="macos" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-macos-universal.zip"><strong>macOS</strong><span>Apple silicon and Intel · .zip</span></a>
+          <a class="dl" data-os="linux-amd64" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-linux-amd64.tar.gz"><strong>Linux</strong><span>x86-64 · .tar.gz</span></a>
+          <a class="dl" data-os="linux-arm64" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-linux-arm64.tar.gz"><strong>Linux</strong><span>ARM64, e.g. Raspberry Pi 4/5 · .tar.gz</span></a>
+        </div>
+        <div class="first-run">
+          <h3>First launch</h3>
+          <p>The builds aren't signed with a paid certificate, so your system asks once before opening them.</p>
+          <ul>
+            <li><strong>Windows:</strong> if SmartScreen says "Windows protected your PC", choose <em>More info</em>, then <em>Run anyway</em>.</li>
+            <li><strong>macOS:</strong> unzip, move Pingo.app to Applications, then right-click it and choose <em>Open</em>. On macOS 15, allow it under System Settings → Privacy &amp; Security.</li>
+            <li><strong>Linux:</strong> needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and a Wayland or X11 desktop. Run <code>./pingo</code> from the unpacked folder.</li>
+          </ul>
+          <p class="fine">Checksums: <a href="https://github.com/amken3d/Pingo/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a> · Prefer to build it yourself? <a href="https://github.com/amken3d/Pingo#build-from-source">Build from source</a> with Go.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot-row">
+      <a class="amken" href="https://github.com/amken3d">
+        <img src="/img/amken.png" width="40" height="40" alt="">
+        <span>Made by <strong>Amken</strong></span>
+      </a>
+      <nav aria-label="Links">
+        <a href="https://github.com/amken3d/Pingo">Source on GitHub</a>
+        <a href="https://www.youtube.com/@amkenusa">YouTube</a>
+        <a href="https://immygo.app">Built with ImmyGo</a>
+        <a href="https://github.com/amken3d/Pingo/blob/master/LICENSE">MIT License</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
