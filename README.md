@@ -32,6 +32,28 @@ The ESP32 pin tables were entered by hand from Espressif's DevKit user guides an
 
 ## Getting Started
 
+### Download
+
+Get the build for your system from the [latest release](https://github.com/amken3d/Pingo/releases/latest):
+
+| System | File |
+|---|---|
+| Windows (Intel/AMD) | [pingo-windows-amd64.zip](https://github.com/amken3d/Pingo/releases/latest/download/pingo-windows-amd64.zip) |
+| Windows (ARM) | [pingo-windows-arm64.zip](https://github.com/amken3d/Pingo/releases/latest/download/pingo-windows-arm64.zip) |
+| macOS (Apple silicon and Intel) | [pingo-macos-universal.zip](https://github.com/amken3d/Pingo/releases/latest/download/pingo-macos-universal.zip) |
+| Linux (x86-64) | [pingo-linux-amd64.tar.gz](https://github.com/amken3d/Pingo/releases/latest/download/pingo-linux-amd64.tar.gz) |
+| Linux (ARM64, e.g. Raspberry Pi 4/5) | [pingo-linux-arm64.tar.gz](https://github.com/amken3d/Pingo/releases/latest/download/pingo-linux-arm64.tar.gz) |
+
+The builds are not signed with a paid certificate, so the first launch asks for confirmation:
+
+- **Windows:** if SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**.
+- **macOS:** unzip, move **Pingo.app** to Applications, then right-click it and choose **Open** (on macOS 15, allow it under System Settings → Privacy & Security).
+- **Linux:** needs glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36 or newer) and a desktop with Wayland or X11. Run `./pingo` from the unpacked folder.
+
+`SHA256SUMS.txt` on the release page lists the checksums.
+
+### Build from source
+
 Requires **Go 1.26+**. Gio also needs a C compiler and, on Linux, a few system libraries:
 
 ```bash

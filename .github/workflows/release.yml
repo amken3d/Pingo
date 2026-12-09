@@ -1,0 +1,142 @@
+# Builds Pingo for Linux, Windows and macOS. On a version tag (v*) the
+# archives are attached to that GitHub release (created if missing). On a
+# pull request that changes this file it only builds, to prove it still works.
+#
+# Archive names carry no version, so
+# https://github.com/amken3d/Pingo/releases/latest/download/<name> always
+# points at the newest build.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      matrix:
+        include:
+          # 22.04 keeps the glibc requirement low (2.35).
+          - { arch: amd64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Gio build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev \
+            libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev \
+            libxcursor-dev libvulkan-dev
+      - name: Build
+        run: |
+          mkdir -p dist/pingo
+          go build -trimpath -ldflags "-s -w" -o dist/pingo/pingo .
+          cp LICENSE README.md dist/pingo/
+          tar -C dist -czf dist/pingo-linux-${{ matrix.arch }}.tar.gz pingo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pingo-linux-${{ matrix.arch }}
+          path: dist/pingo-linux-${{ matrix.arch }}.tar.gz
+
+  windows:
+    # Gio needs no C compiler on Windows, so this cross-compiles from Linux.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        env:
+          GOOS: windows
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist/pingo
+          # -H windowsgui: no console window behind the app.
+          go build -trimpath -ldflags "-s -w -H windowsgui" -o dist/pingo/Pingo.exe .
+          cp LICENSE README.md dist/pingo/
+          (cd dist && zip -qr pingo-windows-${{ matrix.arch }}.zip pingo)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pingo-windows-${{ matrix.arch }}
+          path: dist/pingo-windows-${{ matrix.arch }}.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build universal app
+        run: |
+          for arch in arm64 amd64; do
+            CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w" -o dist/pingo-$arch .
+          done
+          app=dist/Pingo.app/Contents
+          mkdir -p "$app/MacOS"
+          lipo -create -output "$app/MacOS/Pingo" dist/pingo-arm64 dist/pingo-amd64
+          version=${GITHUB_REF_NAME#v}
+          case "$version" in [0-9]*) ;; *) version=0.0.0 ;; esac
+          cat > "$app/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Pingo</string>
+            <key>CFBundleDisplayName</key><string>Pingo</string>
+            <key>CFBundleIdentifier</key><string>com.amken3d.pingo</string>
+            <key>CFBundleExecutable</key><string>Pingo</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleVersion</key><string>$version</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          # Ad-hoc signature: required to run on Apple silicon. It is not a
+          # Developer ID signature, so Gatekeeper still asks on first launch.
+          codesign --force --deep --sign - dist/Pingo.app
+          ditto -c -k --keepParent dist/Pingo.app dist/pingo-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pingo-macos-universal
+          path: dist/pingo-macos-universal.zip
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum pingo-* > SHA256SUMS.txt
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          gh release upload "$TAG" pingo-* SHA256SUMS.txt --clobber
