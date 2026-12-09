@@ -1,6 +1,7 @@
 # Builds Pingo for Linux, Windows and macOS. On a version tag (v*) the
-# archives are attached to that GitHub release (created if missing). On a
-# pull request that changes this file it only builds, to prove it still works.
+# archives are attached to that GitHub release (created if missing), each
+# with a signed build-provenance attestation. On a pull request that changes
+# this file it only builds, to prove it still works.
 #
 # Archive names carry no version, so
 # https://github.com/amken3d/Pingo/releases/latest/download/<name> always
@@ -124,11 +125,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Build provenance: sign with a short-lived Sigstore certificate tied
+      # to this workflow run, and store the attestation on the repository.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # Proves each archive was built by this workflow from this tag.
+      # Check a download with:
+      #   gh attestation verify <file> --repo amken3d/Pingo
+      - uses: actions/attest@v4
+        with:
+          subject-path: dist/pingo-*
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}

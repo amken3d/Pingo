@@ -52,7 +52,11 @@ The builds are not signed with a paid certificate, so the first launch asks for 
 - **macOS:** unzip, move **Pingo.app** to Applications, then right-click it and choose **Open** (on macOS 15, allow it under System Settings → Privacy & Security).
 - **Linux:** needs glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36 or newer) and a desktop with Wayland or X11. Run `./pingo` from the unpacked folder.
 
-`SHA256SUMS.txt` on the release page lists the checksums.
+`SHA256SUMS.txt` on the release page lists the checksums. Each download also carries a signed [build provenance](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) record, which proves it was built by this repository's release workflow and not altered since. To check one with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify pingo-linux-amd64.tar.gz --repo amken3d/Pingo
+```
 
 ### Build from source
 
