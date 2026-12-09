@@ -74,6 +74,13 @@ func loadSettingsIntoUI() {
 
 func settingsPage() ui.View {
 	t := curTheme()
+	if webBuild {
+		header := ui.VStack(
+			overline(t, "PREFERENCES"),
+			ui.Text("Settings").Headline(),
+		).Spacing(2)
+		return page(t, settingsScrollList, header, desktopOnlyNote(t))
+	}
 	temp := aiTemperature.Get()
 
 	keyCaption := "Kept in memory only, never saved to disk. Leave blank to use the ANTHROPIC_API_KEY environment variable."

@@ -1,0 +1,23 @@
+# pin-go.app (Hostinger, LiteSpeed/Apache)
+RewriteEngine On
+
+# One canonical address: https://pin-go.app/
+RewriteCond %{HTTP_HOST} ^www\.pin-go\.app$ [NC]
+RewriteRule ^ https://pin-go.app%{REQUEST_URI} [R=301,L]
+RewriteCond %{HTTPS} off
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+AddType image/svg+xml .svg
+AddType image/webp .webp
+AddType application/wasm .wasm
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  <FilesMatch "\.(webp|png|jpg|svg)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+  <FilesMatch "\.(html|css|js)$">
+    Header set Cache-Control "public, max-age=300"
+  </FilesMatch>
+</IfModule>

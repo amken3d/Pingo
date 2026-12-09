@@ -1,2 +1,6 @@
 # Built binary
 /Pingo
+
+# Browser build output (scripts/build-web.sh; CI builds it for the site)
+/site/app/pingo.wasm.gz
+/site/app/wasm_exec.js

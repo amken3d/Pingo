@@ -34,6 +34,8 @@ The ESP32 pin tables were entered by hand from Espressif's DevKit user guides an
 
 ### Download
 
+To try it without installing anything, open **[pin-go.app/app](https://pin-go.app/app/)** in a desktop browser. Everything except the AI assistant works there.
+
 Get the build for your system from the [latest release](https://github.com/amken3d/Pingo/releases/latest):
 
 | System | File |
@@ -77,6 +79,8 @@ go install github.com/amken3d/Pingo@latest   # install
 go run .                                     # or run from a clone
 go build .                                   # or build a binary
 ```
+
+The browser copy is the same code compiled to WebAssembly. `scripts/build-web.sh` builds it into `site/app/`; serve `site/` with any static web server (for example `python3 -m http.server -d site`) and open `/app/`.
 
 ### AI Setup (optional)
 

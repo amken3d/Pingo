@@ -406,6 +406,9 @@ func assignmentsTab(t *theme.Theme, spec pindata.BoardSpec) ui.View {
 // ─── AI tab ──────────────────────────────────────────────────────────
 
 func aiTab(t *theme.Theme, spec pindata.BoardSpec) ui.View {
+	if webBuild {
+		return desktopOnlyNote(t)
+	}
 	sel := selections.Get()
 	var selCtx string
 	if len(sel) > 0 {
@@ -465,6 +468,16 @@ func aiTab(t *theme.Theme, spec pindata.BoardSpec) ui.View {
 	}
 	views = append(views, ui.FixedSpacer(0, 10), ui.Flex(1, selectableChatView()))
 	return ui.VStack(views...).Spacing(2)
+}
+
+// desktopOnlyNote stands in for the AI assistant in the browser build.
+func desktopOnlyNote(t *theme.Theme) ui.View {
+	return card(t, fillWidth(ui.VStack(
+		ui.Text("AI assistant").Subtitle(),
+		ui.Text("The assistant runs in the desktop app, where it can use a local model (Ollama or Yzma) or your own Anthropic API key. Everything else works the same here.").Small().Color(mutedText(t)),
+		ui.FixedSpacer(0, 8),
+		ui.Text("Download it free at pin-go.app").Small().Color(t.Palette.Primary),
+	).Spacing(4)))
 }
 
 // ─── Behaviour ───────────────────────────────────────────────────────

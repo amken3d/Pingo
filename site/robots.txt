@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://pin-go.app/sitemap.xml
