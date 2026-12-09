@@ -1,0 +1,43 @@
+# Publishes site/ (pin-go.app) to the "website" branch, which Hostinger
+# deploys on every push. The branch holds only the site, so the rest of
+# the repository never ends up on the web server.
+name: Website
+
+on:
+  push:
+    branches: [master]
+    paths: [site/**, .github/workflows/site.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit site/ to the website branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin website; then
+            git worktree add -B website ../out FETCH_HEAD
+          else
+            git worktree add --orphan -b website ../out
+          fi
+          # Replace everything but .git (rsync's size+mtime check can miss edits).
+          find ../out -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a site/. ../out/
+          cd ../out
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+          git commit -q -m "Publish site from ${GITHUB_SHA::7}"
+          git push origin website
