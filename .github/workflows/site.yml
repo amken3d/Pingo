@@ -1,12 +1,16 @@
 # Publishes site/ (pin-go.app) to the "website" branch, which Hostinger
 # deploys on every push. The branch holds only the site, so the rest of
 # the repository never ends up on the web server.
+#
+# The site includes the browser copy of the app at /app/, built here from
+# the same commit (scripts/build-web.sh), so this runs on every push to
+# master. The build is reproducible (build-web.sh leaves out the commit
+# id), so when nothing in the app or site changed, nothing is committed.
 name: Website
 
 on:
   push:
     branches: [master]
-    paths: [site/**, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +25,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the browser app into site/app
+        run: scripts/build-web.sh site/app
       - name: Commit site/ to the website branch
         run: |
           git config user.name "github-actions[bot]"

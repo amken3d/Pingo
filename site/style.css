@@ -73,6 +73,28 @@ h1 { font-size: clamp(34px, 5.6vw, 60px); line-height: 1.08; letter-spacing: -0.
 
 .shot { margin: 0; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.8), 0 0 0 1px rgb(255 255 255 / 0.02); }
 .hero-shot { box-shadow: 0 40px 120px -40px rgb(61 194 255 / 0.35), 0 30px 80px -30px rgb(0 0 0 / 0.9); }
+/* The hero screenshot opens the browser copy of the app (/app/). */
+.launch { position: relative; display: block; color: var(--text); }
+.launch img { display: block; transition: filter 0.2s, transform 0.3s; }
+.launch:hover { text-decoration: none; }
+.launch:hover img, .launch:focus-visible img { filter: brightness(0.72); transform: scale(1.01); }
+.launch-badge {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: inline-flex; align-items: center; gap: 10px; white-space: nowrap;
+  padding: 11px 20px 11px 14px; border-radius: 999px; font-weight: 600; font-size: 16px;
+  background: rgb(10 12 15 / 0.82); border: 1px solid rgb(61 194 255 / 0.55);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.5); backdrop-filter: blur(6px);
+  transition: background 0.2s, color 0.2s, transform 0.2s;
+}
+.launch-icon { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); position: relative; flex: none; }
+.launch-icon::after {
+  content: ""; position: absolute; left: 10px; top: 7px;
+  border-left: 9px solid #04121a; border-top: 6px solid transparent; border-bottom: 6px solid transparent;
+}
+.launch:hover .launch-badge, .launch:focus-visible .launch-badge { background: var(--accent); color: #04121a; transform: translate(-50%, -50%) scale(1.04); }
+.launch:hover .launch-icon, .launch:focus-visible .launch-icon { background: #04121a; }
+.launch:hover .launch-icon::after, .launch:focus-visible .launch-icon::after { border-left-color: var(--accent); }
+@media (max-width: 600px) { .launch-badge { font-size: 14px; padding: 8px 14px 8px 10px; } .launch-icon { width: 22px; height: 22px; } .launch-icon::after { left: 8px; top: 5px; } }
 
 /* ── sections ───────────────────────────────────────────── */
 section { padding: 84px 0; }

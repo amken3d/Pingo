@@ -30,6 +30,7 @@
         <a href="#features">Features</a>
         <a href="#boards">Boards</a>
         <a href="#download">Download</a>
+        <a href="/app/">Try it</a>
         <a href="https://github.com/amken3d/Pingo">GitHub</a>
       </nav>
     </div>
@@ -43,12 +44,15 @@
         <p class="lede">Pingo shows what every pin on a Raspberry Pi Pico, Teensy or ESP32 board can do, which pins share hardware, and which ones can stop your board from booting. Plan the pins, then export them straight into your firmware.</p>
         <div class="cta">
           <a class="btn primary" id="dl-main" href="#download">Download Pingo</a>
-          <a class="btn ghost" href="#video">Watch the 3-minute walkthrough</a>
+          <a class="btn ghost" href="/app/">Try it in your browser</a>
         </div>
         <p class="fine" id="dl-note">Windows, macOS and Linux · MIT licensed · no account, no tracking</p>
         <figure class="shot hero-shot">
+          <a class="launch" href="/app/" aria-label="Open Pingo in your browser">
           <img src="/img/pinout.webp" srcset="/img/pinout-960.webp 960w, /img/pinout.webp 1920w" sizes="(max-width: 1100px) 100vw, 1100px"
                width="1920" height="1080" alt="Pingo planning a Pico 2 robot: motor, servo, IMU, radio and battery pins assigned on the board diagram, with the pin inspector on the right.">
+          <span class="launch-badge" aria-hidden="true"><span class="launch-icon"></span>Open it right here, in your browser</span>
+          </a>
         </figure>
       </div>
     </section>
@@ -156,7 +160,7 @@ BATTERY_SENSE        = 26  <span class="c"># GP26 - ADC0 (ADC)</span></pre>
     <section id="download" class="band">
       <div class="wrap">
         <h2>Download Pingo</h2>
-        <p class="section-lede">Unzip and run: nothing to install. Builds come from the <a href="https://github.com/amken3d/Pingo/releases/latest">latest GitHub release</a>.</p>
+        <p class="section-lede">Unzip and run: nothing to install. Builds come from the <a href="https://github.com/amken3d/Pingo/releases/latest">latest GitHub release</a>. Or <a href="/app/">try it in your browser</a> first: everything except the AI assistant works there.</p>
         <div class="downloads">
           <a class="dl" data-os="windows-amd64" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-windows-amd64.zip"><strong>Windows</strong><span>Intel / AMD · .zip</span></a>
           <a class="dl" data-os="windows-arm64" href="https://github.com/amken3d/Pingo/releases/latest/download/pingo-windows-arm64.zip"><strong>Windows</strong><span>ARM · .zip</span></a>

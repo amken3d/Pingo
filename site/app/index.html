@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pingo in your browser</title>
+  <meta name="description" content="Run the Pingo microcontroller pin planner in your browser. Nothing to install.">
+  <link rel="canonical" href="https://pin-go.app/app/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#0a0c0f">
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0c0f; }
+    body { color: #e8eaf0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif; }
+    a { color: #3dc2ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    #giowindow { position: fixed; inset: 0; }
+    #loader {
+      position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 24px;
+      background: radial-gradient(60% 50% at 50% 0%, rgb(61 194 255 / 0.12), transparent 70%), #0a0c0f;
+      transition: opacity .35s ease;
+    }
+    #loader.gone { opacity: 0; pointer-events: none; }
+    .box { width: min(440px, 100%); text-align: center; }
+    .logo { width: 56px; height: 56px; margin: 0 auto 18px; display: block; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    .muted { color: #9aa1b2; font-size: 14px; margin: 0; }
+    .bar { height: 6px; border-radius: 3px; background: #1d212b; overflow: hidden; margin: 22px 0 10px; }
+    .bar i { display: block; height: 100%; width: 0; background: #3dc2ff; border-radius: 3px; transition: width .15s linear; }
+    .bar.busy i { width: 35%; animation: slide 1.1s ease-in-out infinite; }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+    .links { margin-top: 26px; font-size: 14px; display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; }
+    .btn { display: inline-block; margin-top: 18px; padding: 11px 20px; border-radius: 10px; font-weight: 600; background: #3dc2ff; color: #04121a; border: 0; font: inherit; cursor: pointer; }
+    .btn:hover { background: #6fd2ff; text-decoration: none; }
+    .err { color: #ff6b8b; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="giowindow"></div>
+
+  <div id="loader" role="status" aria-live="polite">
+    <div class="box">
+      <img class="logo" src="/favicon.svg" alt="">
+      <h1 id="title">Loading Pingo…</h1>
+      <p class="muted" id="detail">About 6 MB, downloaded once. Your browser keeps it for next time.</p>
+
+      <div class="bar busy" id="bar"><i></i></div>
+      <p class="muted" id="count">&nbsp;</p>
+
+      <div id="small" hidden>
+        <p class="muted">Pingo is laid out for a desktop or laptop screen and is hard to use on a phone.</p>
+        <button class="btn" id="anyway" type="button">Load it anyway (6 MB)</button>
+      </div>
+
+      <a class="btn" id="reload" href="" hidden>Try again</a>
+
+      <div class="links">
+        <a href="/">← pin-go.app</a>
+        <a href="/#download">Download the desktop app</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="wasm_exec.js"></script>
+  <script src="loader.js"></script>
+</body>
+</html>

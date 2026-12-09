@@ -17,6 +17,7 @@
 // │  chat_view.go     → Chat panel with selectable text                  │
 // │  page_mypins.go   → Review, name, design checks & export             │
 // │  export.go        → C, TinyGo, MicroPython, CSV, Arduino, ESP-IDF    │
+// │  export_web.go    → Browser build: downloads instead of a dialog     │
 // │  page_settings.go → AI provider & generation settings                │
 // │  config.go        → Settings persistence (no secrets on disk)        │
 // │  svg.go           → Embedding & rasterising SVG assets               │
@@ -54,7 +55,11 @@ func main() {
 	loadSettingsIntoUI()
 
 	// Initialise the AI engine. See state.go for engine/assistant setup.
-	initAI()
+	// The browser build has no local model and no environment for an API
+	// key, so the assistant is desktop-only (webBuild, export_web.go).
+	if !webBuild {
+		initAI()
+	}
 
 	// ── ui.Run ──────────────────────────────────────────────────────
 	// This is the entry point for every ImmyGo app.

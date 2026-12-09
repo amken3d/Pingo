@@ -1,0 +1,12 @@
+# pin-go.app/app: the browser copy of Pingo.
+# pingo.wasm.gz is unpacked by the page itself, so serve it as plain bytes
+# (no Content-Encoding) and have browsers check for a newer build each visit.
+<IfModule mod_mime.c>
+  RemoveEncoding .gz
+  AddType application/octet-stream .gz
+</IfModule>
+<IfModule mod_headers.c>
+  <FilesMatch "\.(gz|js|html)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
