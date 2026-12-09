@@ -34,8 +34,9 @@ var families = map[Family]FamilyInfo{
 		GPIOPrefix: "GP",
 		AIRules: `Raspberry Pi Pico / RP2040 / RP2350 (pin names GP0, GP1, ...):
 - Each GPIO has a FIXED list of peripheral functions; a function cannot be moved to any pin.
-- PWM slices are shared: GPn and GPn+16 drive the same slice/channel on RP2040.
-- ADC is only on GP26-GP29 (Pico header exposes GP26-GP28).
+- PWM slices are shared: GPn and GPn+16 drive the same slice/channel (GP0-GP31).
+- UART TX/RX sit on the first two pins of each group of four (GP0/1, GP4/5, GP8/9...); the other two are CTS/RTS. Only the RP2350 can also use those as TX/RX.
+- ADC inputs are GP26-GP29 (the Pico header exposes GP26-GP28); on the RP2350B they are GP40-GP47 instead.
 - GPIOs are 3.3V and not 5V tolerant (RP2350 has some 5V-tolerant inputs when powered).
 - Pico W / Pico 2 W: GP23, GP24, GP25 and GP29 are used by the CYW43 wireless chip; the LED is on the wireless chip, not GP25.`,
 	},
