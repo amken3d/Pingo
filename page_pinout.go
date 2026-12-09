@@ -7,7 +7,7 @@
 // │   │ functions   │   (board_render/chip_render)│ tab content   │    │
 // │   └─────────────┴──────── legend ─────────────┴───────────────┘    │
 // │                                                                    │
-// │  Workflow: pick a peripheral → pick a function → click a           │
+// │  Workflow: pick a peripheral → (optionally) a function → click a   │
 // │  highlighted pin. Click an assigned pin to free it.                │
 // │                                                                    │
 // │  Demonstrates:                                                     │
@@ -168,6 +168,7 @@ func categoryRow(t *theme.Theme, spec pindata.BoardSpec, cat string, selected bo
 			activeFilter.Set(cat)
 		}
 		selectedPeriphFunc.Set("")
+		pinHint.Set("")
 	})
 }
 
@@ -195,6 +196,7 @@ func functionRow(t *theme.Theme, spec pindata.BoardSpec, cat, fn string, gp int,
 		} else {
 			selectedPeriphFunc.Set(fn)
 		}
+		pinHint.Set("")
 	})
 }
 
@@ -233,13 +235,19 @@ func rightPanel(t *theme.Theme, spec pindata.BoardSpec) ui.View {
 	} else {
 		body = assignmentsTab(t, spec)
 	}
-	return ui.VStack(
-		inspector(t, spec),
+	views := []ui.View{inspector(t, spec)}
+	// A click that assigned nothing explains why here, next to the pin's
+	// details: the left panel may have scrolled its hint out of view.
+	if h := pinHint.Get(); h != "" {
+		views = append(views, ui.FixedSpacer(0, 10), callout(t, h))
+	}
+	views = append(views,
 		ui.FixedSpacer(0, 14),
 		rightTabs,
 		ui.FixedSpacer(0, 10),
 		ui.Flex(1, body),
-	).Spacing(0)
+	)
+	return ui.VStack(views...).Spacing(0)
 }
 
 // inspector describes the pin under the cursor (or the last one hovered).
@@ -483,15 +491,30 @@ func functionsForCategory(spec pindata.BoardSpec, category string) []string {
 // handlePinClick toggles an assignment: clicking an assigned pin frees it;
 // clicking an eligible pin while a function is active assigns it there
 // (moving it if it was assigned elsewhere — each function has one pin).
+// With only a peripheral chosen, the click assigns the pin's own function
+// in that peripheral (see quickAssign).
 func handlePinClick(p pindata.Pin) {
 	sel := selections.Get()
+	pinHint.Set("")
 	if _, ok := sel[p.GPIO]; ok {
 		removePin(p.GPIO)
 		return
 	}
 	activeFn := selectedPeriphFunc.Get()
 	if activeFn == "" {
-		return
+		cat := activeFilter.Get()
+		if cat == "" || cat == "All" {
+			return
+		}
+		f, hint := quickAssign(currentSpec(), p, cat, sel)
+		if hint != "" {
+			pinHint.Set(hint)
+			return
+		}
+		if f.Name == "" {
+			return
+		}
+		activeFn = f.Name
 	}
 	f, ok := pinFunction(p, activeFn)
 	if !ok {
@@ -505,6 +528,48 @@ func handlePinClick(p pindata.Pin) {
 	}
 	updated[p.GPIO] = f
 	selections.Set(updated)
+}
+
+// quickAssign picks the function a pin click assigns when a peripheral is
+// chosen but no function: the pin's one wired function in that peripheral.
+// It returns a hint instead when the choice is ambiguous (several wired
+// functions, or only GPIO-matrix routes) or when the function already sits
+// on another pin, which a click with no function chosen should not move.
+// A zero Function and empty hint mean the pin has nothing in the category.
+func quickAssign(spec pindata.BoardSpec, p pindata.Pin, cat string, sel map[int]pindata.Function) (pindata.Function, string) {
+	var fixed, routed []string
+	var only pindata.Function
+	for _, f := range p.Functions {
+		switch {
+		case f.Category != cat:
+		case f.Routed:
+			routed = append(routed, f.Name)
+		default:
+			fixed = append(fixed, f.Name)
+			only = f
+		}
+	}
+	switch {
+	case len(fixed) == 1:
+		for gp, used := range sel {
+			if used.Name == only.Name {
+				return pindata.Function{}, fmt.Sprintf("%s is already on %s. Pick it in the list to move it.",
+					only.Name, spec.GPIOName(gp))
+			}
+		}
+		return only, ""
+	case len(fixed) > 1:
+		return pindata.Function{}, fmt.Sprintf("%s offers %s. Pick one in the list, then click the pin.",
+			pinName(p), strings.Join(fixed, ", "))
+	case len(routed) > 0:
+		what := "any " + cat + " function"
+		if len(routed) <= 4 { // e.g. only the RX inputs on an input-only pin
+			what = strings.Join(routed, ", ")
+		}
+		return pindata.Function{}, fmt.Sprintf("%s can take %s through the GPIO matrix. Pick one in the list, then click the pin.",
+			pinName(p), what)
+	}
+	return pindata.Function{}, ""
 }
 
 // askAI sends a question through the chat panel, prefixed with the board,

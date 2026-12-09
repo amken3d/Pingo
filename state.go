@@ -60,6 +60,10 @@ var (
 	// (e.g., "SPI0 RX"). Empty string means no function is active.
 	selectedPeriphFunc = ui.NewState("")
 
+	// pinHint explains why a pin click did not assign anything
+	// (e.g. the pin needs a specific function chosen first).
+	pinHint = ui.NewState("")
+
 	// rightTab is the selected tab in the Pinout page's right panel
 	// (0 = Assignments, 1 = AI Assistant).
 	rightTab = ui.NewState(0)
@@ -251,6 +255,7 @@ func switchBoard(idx int) {
 		clearAllSelections()
 		activeFilter.Set("All")
 		selectedPeriphFunc.Set("")
+		pinHint.Set("")
 	}
 }
 

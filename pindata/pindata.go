@@ -154,7 +154,11 @@ func rpSpec(b Board) BoardSpec {
 	pico := func(base BoardSpec, name, short string, flashKB int, wireless bool) BoardSpec {
 		s := base
 		s.Name, s.ShortName, s.FlashKB = name, short, flashKB
-		s.Pins = buildPins()
+		io := rp2040IO
+		if base.Chip != "RP2040" {
+			io = rp2350aIO
+		}
+		s.Pins = buildPins(io)
 		s.Layout, s.HeaderPins = LayoutDIP, 40
 		s.BoardWMM, s.BoardLMM, s.FirstPinMM = 21, 52.3, 1.37
 		s.TopEdge = "USB"
@@ -257,19 +261,6 @@ func CheckConflicts(selections map[int]Function) []PinConflict {
 	return conflicts
 }
 
-func gpio(num int, funcs []Function, adcCh, pwmSlice int, pwmCh string) Pin {
-	label := "GP" + itoa(num)
-	return Pin{
-		Label:      label,
-		GPIO:       num,
-		IsGPIO:     true,
-		Functions:  funcs,
-		ADCChannel: adcCh,
-		PWMSlice:   pwmSlice,
-		PWMChannel: pwmCh,
-	}
-}
-
 func power(label string) Pin {
 	return Pin{Label: label, GPIO: -1, IsPower: true}
 }
@@ -286,117 +277,62 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 func fmtSpecLine(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 
-// buildPins constructs the 40-pin header in physical order.
-// The Pico and Pico 2 share the same physical pinout.
-func buildPins() []Pin {
-	// SPI bus assignments repeat every 8 GPIOs:
-	//   GP0-GP7:  SPI0 (RX=0,4  CSn=1,5  SCK=2,6  TX=3,7)
-	//   GP8-GP15: SPI1 (RX=8,12 CSn=9,13 SCK=10,14 TX=11,15)
-	//   GP16-GP23: SPI0 (RX=16,20 CSn=17,21 SCK=18,22 TX=19,23)
-
-	// I2C bus assignments repeat every 8 GPIOs:
-	//   Even GPIOs: SDA, Odd GPIOs: SCL
-	//   GP0-GP7:  I2C0 (0,1) I2C1 (2,3) I2C0 (4,5) I2C1 (6,7)
-	//   GP8-GP15: I2C0 (8,9) I2C1 (10,11) I2C0 (12,13) I2C1 (14,15)
-
-	// UART assignments:
-	//   GP0,1:   UART0 TX,RX
-	//   GP4,5:   UART1 TX,RX
-	//   GP8,9:   UART1 TX,RX
-	//   GP12,13: UART0 TX,RX
-	//   GP16,17: UART0 TX,RX
-	//   GP20,21: UART1 TX,RX
-
-	// PWM slices: GPIO / 2 (mod 8 for RP2040), channel A=even B=odd
-
-	spi := func(bus, role int) Function {
-		busStr := itoa(bus)
-		roles := []string{"RX", "CSn", "SCK", "TX"}
-		return Function{Name: "SPI" + busStr + " " + roles[role], Category: "SPI"}
-	}
-
-	i2c := func(bus int, isSCL bool) Function {
-		busStr := itoa(bus)
-		pin := "SDA"
-		if isSCL {
-			pin = "SCL"
-		}
-		return Function{Name: "I2C" + busStr + " " + pin, Category: "I2C"}
-	}
-
-	uart := func(bus int, isTX bool) Function {
-		busStr := itoa(bus)
-		dir := "RX"
-		if isTX {
-			dir = "TX"
-		}
-		return Function{Name: "UART" + busStr + " " + dir, Category: "UART"}
-	}
-
-	pwm := func(slice int, ch string) Function {
-		return Function{Name: "PWM" + itoa(slice) + " " + ch, Category: "PWM"}
-	}
-
-	adc := func(ch int) Function {
-		return Function{Name: "ADC" + itoa(ch), Category: "ADC"}
-	}
-
-	pio := Function{Name: "PIO", Category: "PIO"}
-	gpioF := Function{Name: "GPIO", Category: "GPIO"}
-
-	// Build all 40 pins in physical order (left=odd, right=even looking from top)
+// buildPins constructs the 40-pin Pico header in physical order (left =
+// odd, right = even, looking from the top). The Pico and Pico 2 share the
+// same physical pinout; io supplies the die's function table.
+func buildPins(io rpIO) []Pin {
 	pins := []Pin{
 		// Pin 1-2
-		gpio(0, []Function{gpioF, spi(0, 0), i2c(0, false), uart(0, true), pwm(0, "A"), pio}, -1, 0, "A"),
-		gpio(1, []Function{gpioF, spi(0, 1), i2c(0, true), uart(0, false), pwm(0, "B"), pio}, -1, 0, "B"),
+		rpGPIO(0, io),
+		rpGPIO(1, io),
 		// Pin 3-4
 		ground(),
-		gpio(2, []Function{gpioF, spi(0, 2), i2c(1, false), uart(0, false), pwm(1, "A"), pio}, -1, 1, "A"),
+		rpGPIO(2, io),
 		// Pin 5-6
-		gpio(3, []Function{gpioF, spi(0, 3), i2c(1, true), uart(0, true), pwm(1, "B"), pio}, -1, 1, "B"),
-		gpio(4, []Function{gpioF, spi(0, 0), i2c(0, false), uart(1, true), pwm(2, "A"), pio}, -1, 2, "A"),
+		rpGPIO(3, io),
+		rpGPIO(4, io),
 		// Pin 7-8
-		gpio(5, []Function{gpioF, spi(0, 1), i2c(0, true), uart(1, false), pwm(2, "B"), pio}, -1, 2, "B"),
+		rpGPIO(5, io),
 		ground(),
 		// Pin 9-10
-		gpio(6, []Function{gpioF, spi(0, 2), i2c(1, false), uart(1, false), pwm(3, "A"), pio}, -1, 3, "A"),
-		gpio(7, []Function{gpioF, spi(0, 3), i2c(1, true), uart(1, true), pwm(3, "B"), pio}, -1, 3, "B"),
+		rpGPIO(6, io),
+		rpGPIO(7, io),
 		// Pin 11-12
-		gpio(8, []Function{gpioF, spi(1, 0), i2c(0, false), uart(1, true), pwm(4, "A"), pio}, -1, 4, "A"),
-		gpio(9, []Function{gpioF, spi(1, 1), i2c(0, true), uart(1, false), pwm(4, "B"), pio}, -1, 4, "B"),
+		rpGPIO(8, io),
+		rpGPIO(9, io),
 		// Pin 13-14
 		ground(),
-		gpio(10, []Function{gpioF, spi(1, 2), i2c(1, false), uart(1, false), pwm(5, "A"), pio}, -1, 5, "A"),
+		rpGPIO(10, io),
 		// Pin 15-16
-		gpio(11, []Function{gpioF, spi(1, 3), i2c(1, true), uart(1, true), pwm(5, "B"), pio}, -1, 5, "B"),
-		gpio(12, []Function{gpioF, spi(1, 0), i2c(0, false), uart(0, true), pwm(6, "A"), pio}, -1, 6, "A"),
+		rpGPIO(11, io),
+		rpGPIO(12, io),
 		// Pin 17-18
-		gpio(13, []Function{gpioF, spi(1, 1), i2c(0, true), uart(0, false), pwm(6, "B"), pio}, -1, 6, "B"),
+		rpGPIO(13, io),
 		ground(),
 		// Pin 19-20
-		gpio(14, []Function{gpioF, spi(1, 2), i2c(1, false), uart(0, false), pwm(7, "A"), pio}, -1, 7, "A"),
-		gpio(15, []Function{gpioF, spi(1, 3), i2c(1, true), uart(0, true), pwm(7, "B"), pio}, -1, 7, "B"),
+		rpGPIO(14, io),
+		rpGPIO(15, io),
 		// Pin 21-22
-		gpio(16, []Function{gpioF, spi(0, 0), i2c(0, false), uart(0, true), pwm(0, "A"), pio}, -1, 0, "A"),
-		gpio(17, []Function{gpioF, spi(0, 1), i2c(0, true), uart(0, false), pwm(0, "B"), pio}, -1, 0, "B"),
+		rpGPIO(16, io),
+		rpGPIO(17, io),
 		// Pin 23-24
 		ground(),
-		gpio(18, []Function{gpioF, spi(0, 2), i2c(1, false), uart(0, false), pwm(1, "A"), pio}, -1, 1, "A"),
+		rpGPIO(18, io),
 		// Pin 25-26
-		gpio(19, []Function{gpioF, spi(0, 3), i2c(1, true), uart(0, true), pwm(1, "B"), pio}, -1, 1, "B"),
-		gpio(20, []Function{gpioF, spi(0, 0), i2c(0, false), uart(1, true), pwm(2, "A"), pio}, -1, 2, "A"),
+		rpGPIO(19, io),
+		rpGPIO(20, io),
 		// Pin 27-28
-		gpio(21, []Function{gpioF, spi(0, 1), i2c(0, true), uart(1, false), pwm(2, "B"), pio}, -1, 2, "B"),
+		rpGPIO(21, io),
 		ground(),
 		// Pin 29-30
-		gpio(22, []Function{gpioF, spi(0, 2), i2c(1, false), uart(1, false), pwm(3, "A"), pio}, -1, 3, "A"),
+		rpGPIO(22, io),
 		special("RUN"),
 		// Pin 31-32
-		gpio(26, []Function{gpioF, spi(1, 2), i2c(1, false), uart(1, false), pwm(5, "A"), pio, adc(0)}, 0, 5, "A"),
-		gpio(27, []Function{gpioF, spi(1, 3), i2c(1, true), uart(1, true), pwm(5, "B"), pio, adc(1)}, 1, 5, "B"),
+		rpGPIO(26, io),
+		rpGPIO(27, io),
 		// Pin 33-34
 		ground(),
-		gpio(28, []Function{gpioF, spi(1, 0), i2c(0, false), uart(0, true), pwm(6, "A"), pio, adc(2)}, 2, 6, "A"),
+		rpGPIO(28, io),
 		// Pin 35-36
 		special("ADC_VREF"),
 		power("3V3(OUT)"),
